@@ -291,3 +291,85 @@ def test_root_canal_filling_is_found_when_one_metal_voxel_sets_the_scan_maximum(
     clipped, Lc = _volume(canal_fill=True)                                   # clipping scanner: filling at the ceiling
     rc = tooth_row(clipped, Lc, 36, SP, 3000.0, 900.0, levels={"lvl_low": 1000.0, "lvl_dentin": 2400.0})
     assert rc["root_pulp_dense3"] > 0.5                                      # z < 3 but at the ceiling
+
+
+def _side_table(path, case, teeth, feat_value, nf=2):
+    """Synthetic S9 table: all 46 network labels, teeth in `teeth` found (argmax volume > 0)."""
+    labels = list(range(1, 11)) + [t for q in (1, 2, 3, 4) for t in range(q * 10 + 1, q * 10 + 9)] + [50, 51, 52, 53]
+    rows = []
+    for lab in labels:
+        f = lab in teeth
+        r = {"case_id": case, "label": lab, "net_class": 0, "exp_vol_mm3": 500.0 if f else 0.4,
+             "argmax_vox": 1000 if f else 0, "argmax_vol_mm3": 27.0 if f else 0.0,
+             "mean_p": 0.95 if f else np.nan, "frac_p_lt_0.5": 0.01 if f else np.nan,
+             "mean_entropy": 0.1 if f else np.nan, "feat_weight": 1.0 if f else 0.0}
+        for j in range(nf):
+            r[f"feat_mean_{j}"] = feat_value.get(lab, 0.0) if f else np.nan
+            r[f"feat_std_{j}"] = 1.0 if f else np.nan
+        rows.append(r)
+    pd.DataFrame(rows).to_csv(path / f"{case}.side.csv", index=False)
+
+
+def test_side_tables_join_by_report_number_and_keep_all_teeth(tmp_path):
+    from partialref.perception.tooth_classifier import attach_side, load_side
+
+    _side_table(tmp_path, "P001", {16, 36, 11}, {16: 5.0, 36: 7.0})
+    _side_table(tmp_path, "P002", {26}, {26: 3.0})
+    df = pd.DataFrame({"case_id": ["P001", "P001", "P001", "P002", "P002"], "fdi_report": [36, 16, 46, 26, 11],
+                       "n_vox": [1, 2, 3, 4, 5]})
+    side = load_side(tmp_path, ["P001", "P002"])
+    assert set(side["fdi_report"]) <= {q * 10 + k for q in (1, 2, 3, 4) for k in range(1, 9)}   # teeth only
+    out, cols, info = attach_side(df, side)
+    assert list(out["n_vox"]) == [1, 2, 3, 4, 5]                                  # same rows, same order
+    assert list(out["net_feat_mean_0"].iloc[:2]) == [7.0, 5.0] and out["net_feat_mean_0"].iloc[3] == 3.0
+    assert out["net_feat_mean_0"].iloc[[2, 4]].isna().all() and out["net_mean_p"].iloc[[2, 4]].isna().all()
+    assert out["net_exp_vol_mm3"].iloc[2] == 0.4                                  # not found: volume kept
+    assert info == {"teeth": 5, "found_by_network": 3, "found_if_mirrored": 1, "not_found_by_centre": {"P": 2}}
+    assert "net_feat_std_1" in cols and "net_mean_entropy" in cols
+
+
+def test_side_tables_refuse_mirrored_numbering_and_missing_cases(tmp_path):
+    import pytest
+
+    from partialref.perception.tooth_classifier import attach_side, load_side
+
+    _side_table(tmp_path, "P001", {26, 46}, {})                                  # network numbering mirrored
+    df = pd.DataFrame({"case_id": ["P001", "P001"], "fdi_report": [16, 36]})
+    with pytest.raises(ValueError, match="numbering conventions disagree"):
+        attach_side(df, load_side(tmp_path, ["P001"]))
+    with pytest.raises(FileNotFoundError, match="1 cases without a side table"):
+        load_side(tmp_path, ["P001", "P009"])
+
+
+def test_network_features_add_signal_on_the_same_teeth(tmp_path):
+    """A finding visible only in the network features: '+net' beats the base set; all sets score the same teeth."""
+    from partialref.perception.tooth_classifier import attach_side, load_side
+
+    rng = np.random.default_rng(0)
+    cases = [f"{'PFS'[i % 3]}{i:03d}" for i in range(300)]
+    teeth = [16, 26, 36, 46, 11]
+    rows, fv = [], {}
+    for c in cases:
+        found = {t for t in teeth if rng.random() > 0.1}                          # 10 % of teeth not found
+        y = {t: float(rng.random() < 0.25) for t in teeth}
+        fv[c] = {t: y[t] * 2 + rng.normal() * 0.5 for t in teeth}
+        _side_table(tmp_path, c, found, fv[c])
+        rows += [{"case_id": c, "fdi_report": t, "EndodonticTreatment": y[t]} for t in teeth]
+    df = pd.DataFrame(rows)
+    for f in FEATURES:
+        df[f] = rng.normal(size=len(df))
+    for t in TYPES:
+        if t != "EndodonticTreatment":
+            df[t] = np.nan
+    dfn, cols, _ = attach_side(df, load_side(tmp_path, cases))
+    folds = {c: i % 5 for i, c in enumerate(cases)}
+    preds: list = []
+    a = evaluate(df, folds, features=list(FEATURES), preds=preds, set_name="base")
+    b = evaluate(dfn, folds, features=list(FEATURES) + [c for c in cols if c.startswith("net_feat_")], preds=preds,
+                 set_name="base+net")
+    ra, rb = a.set_index("centre").loc["all"], b.set_index("centre").loc["all"]
+    assert ra["auc_features"] < 0.6 and rb["auc_features"] > 0.8
+    P = pd.concat(preds)
+    ka = P[P.feature_set == "base"][["case_id", "fdi_report"]].to_numpy().tolist()
+    kb = P[P.feature_set == "base+net"][["case_id", "fdi_report"]].to_numpy().tolist()
+    assert ka == kb and ra["n_teeth"] == rb["n_teeth"] == len(df)

@@ -18,7 +18,15 @@ are incomplete, so these numbers are lower bounds on what the features can do; t
 
     python -m partialref.perception.tooth_classifier --features results/perception/<run> \\
         --parse-run results/extract/<run> --manifest results/manifest/<run> --readers results/propensity/<run> \\
-        --splits configs/splits/v1/splits.csv
+        --splits configs/splits/v1/splits.csv [--net-side data/seg_eval/<S9 pass folder>]
+
+Step 2 (candidate 2, DECISIONS 2026-11-17): with --net-side, the per-tooth tables of the retrained segmentation
+network (<case>.side.csv, audit S9: mean/std of the 32 last-layer features, and the network's confidence) are
+joined by tooth number and two more feature sets are scored on the same teeth and folds: 'basic+histogram+net'
+(+ the 64 feature columns) and 'basic+histogram+net+conf' (+ confidence). A tooth the network did not find keeps
+missing values (gradient boosting handles them), so all sets use exactly the same teeth as 'basic+histogram'.
+The network was trained on the development scans, so its features there are in-sample in every fold: gains of
+B/C over A on the development folds are an upper bound until the locked test set is scored (PAPER_PLAN step 5).
 """
 
 from __future__ import annotations
@@ -134,6 +142,61 @@ def evaluate(df: pd.DataFrame, folds: dict[str, int], seed: int = 0, features: l
     return pd.DataFrame(rows)
 
 
+CONF = ["net_mean_p", "net_frac_p_lt_0.5", "net_mean_entropy", "net_exp_vol_mm3", "net_argmax_vol_mm3"]
+
+
+def _mirror_fdi(f: int) -> int:
+    """Left/right mirror of an FDI tooth number (quadrant 1<->2, 3<->4)."""
+    return {1: 2, 2: 1, 3: 4, 4: 3}[f // 10] * 10 + f % 10
+
+
+def load_side(side_dir: Path, cases: list[str]) -> pd.DataFrame:
+    """Per-tooth rows (case_id, fdi_report, net_*) from the S9 tables. The network's labels are FDI numbers in
+    the report convention (run_segmentation output). Fails if a case has no table."""
+    missing = [c for c in cases if not (side_dir / f"{c}.side.csv").is_file()]
+    if missing:
+        raise FileNotFoundError(f"{len(missing)} cases without a side table, e.g. {missing[:5]}")
+    out = []
+    for c in cases:
+        t = pd.read_csv(side_dir / f"{c}.side.csv")
+        t = t[(t["label"] // 10).isin([1, 2, 3, 4]) & (t["label"] % 10).between(1, 8)]      # teeth only
+        feat = [x for x in t.columns if x.startswith(("feat_mean_", "feat_std_"))]
+        r = t[["label"] + feat].rename(columns={"label": "fdi_report", **{x: f"net_{x}" for x in feat}})
+        for x in ("mean_p", "frac_p_lt_0.5", "mean_entropy", "exp_vol_mm3", "argmax_vol_mm3"):
+            r[f"net_{x}"] = t[x].to_numpy()
+        out.append(r.assign(case_id=c))
+    side = pd.concat(out, ignore_index=True)
+    side["fdi_report"] = side["fdi_report"].astype(int)
+    if side.duplicated(["case_id", "fdi_report"]).any():
+        raise ValueError("duplicate teeth in the side tables")
+    return side
+
+
+def attach_side(df: pd.DataFrame, side: pd.DataFrame) -> tuple[pd.DataFrame, list[str], dict]:
+    """Left-join the network's per-tooth rows onto the classifier teeth (same rows, same order). Teeth the
+    network did not find (no voxel as most probable label) get missing features. Also returns how many
+    classifier teeth the network found under the report numbering and under its left/right mirror: the first
+    must be clearly higher, else the numbering conventions disagree (error)."""
+    key = ["case_id", "fdi_report"]
+    found = side[side["net_argmax_vol_mm3"] > 0]
+    fset = set(zip(found["case_id"], found["fdi_report"]))
+    direct = sum((c, f) in fset for c, f in zip(df["case_id"], df["fdi_report"]))
+    mirrored = sum((c, _mirror_fdi(int(f))) in fset for c, f in zip(df["case_id"], df["fdi_report"]))
+    if direct <= mirrored:
+        raise ValueError(f"network finds {direct} classifier teeth as numbered and {mirrored} mirrored: "
+                         "numbering conventions disagree")
+    cols = [c for c in side.columns if c.startswith("net_")]
+    s = side.copy()
+    s.loc[s["net_argmax_vol_mm3"] <= 0, [c for c in cols if c.startswith("net_feat_") or c in
+                                         ("net_mean_p", "net_frac_p_lt_0.5", "net_mean_entropy")]] = np.nan
+    out = df.merge(s[key + cols], on=key, how="left", validate="one_to_one")
+    assert len(out) == len(df) and (out["case_id"].to_numpy() == df["case_id"].to_numpy()).all()
+    info = {"teeth": len(df), "found_by_network": int(direct), "found_if_mirrored": int(mirrored),
+            "not_found_by_centre": df.loc[[(c, f) not in fset for c, f in zip(df["case_id"], df["fdi_report"])],
+                                          "case_id"].str[0].value_counts().to_dict()}
+    return out, cols, info
+
+
 def align_embeddings(df: pd.DataFrame, z) -> tuple[pd.DataFrame, np.ndarray, dict]:
     """Match embedding rows to classifier rows by (case_id, fdi_report). Fails on duplicate keys. The two
     lengthwise slices (planes 0 and 1 follow the scan's axes, not anatomy) are averaged; plane 2 is kept:
@@ -217,6 +280,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--splits", required=True, type=Path)
     ap.add_argument("--min-n", type=int, default=10)
     ap.add_argument("--embeddings", type=Path, default=None, help="folder with embeddings.npz (dino_embed.py)")
+    ap.add_argument("--net-side", type=Path, default=None, help="S9 pass folder with <case>.side.csv (step 2)")
     ap.add_argument("--results-dir", default=Path("results"), type=Path)
     ap.add_argument("--tag", default="tooth-classifier")
     a = ap.parse_args(argv)
@@ -249,6 +313,16 @@ def main(argv: list[str] | None = None) -> int:
                                      set_name="basic+histogram (same teeth)").assign(feature_set="basic+histogram (same teeth)"),
                             evaluate_embeddings(dfe, E, folds, feature_columns(dfe), preds=preds)], ignore_index=True)
         res = pd.concat([res, common], ignore_index=True)
+    side_info = None
+    if a.net_side is not None:
+        dfn, cols, side_info = attach_side(df, load_side(a.net_side, sorted(df["case_id"].unique())))
+        net = [c for c in cols if c.startswith("net_feat_")]
+        conf = [c for c in cols if c in CONF]
+        hist = feature_columns(df)
+        res = pd.concat([res] + [evaluate(dfn, folds, features=f, preds=preds, set_name=n).assign(feature_set=n)
+                                 for n, f in (("basic+histogram+net", hist + net),
+                                              ("basic+histogram+net+conf", hist + net + conf))], ignore_index=True)
+        print(json.dumps({"net_side": side_info}), flush=True)
     run_id = make_run_id(a.tag)
     out = a.results_dir / "perception" / run_id
     out.mkdir(parents=True, exist_ok=False)
@@ -256,12 +330,13 @@ def main(argv: list[str] | None = None) -> int:
     pd.concat(preds, ignore_index=True).to_parquet(out / "predictions.parquet", index=False)
     labels.to_parquet(out / "tooth_labels.parquet", index=False)
     summ = {"run_id": run_id, "n_teeth": len(df), "n_cases": int(df["case_id"].nunique()), "silent_cells_used": len(silent),
-            "embedding_match": match_info if a.embeddings is not None else None,
+            "embedding_match": match_info if a.embeddings is not None else None, "net_side_match": side_info,
             "note": "rows without auc_reference: compare with 'reference (linear)' and the '(same teeth)' rows"}
     (out / "summary.json").write_text(json.dumps(summ, indent=2))
     write_provenance(out, extra={**summ, "features": str(a.features), "readers": str(a.readers), "splits": str(a.splits),
                                  "parse_run": str(a.parse_run), "manifest": str(a.manifest), "min_n": a.min_n,
-                                 "excluded": EXCLUDE, "embeddings": str(a.embeddings) if a.embeddings else None})
+                                 "excluded": EXCLUDE, "embeddings": str(a.embeddings) if a.embeddings else None,
+                                 "net_side": str(a.net_side) if a.net_side else None})
     print(res.round(3).to_string(index=False))
     print(json.dumps(summ, indent=2))
     return 0
