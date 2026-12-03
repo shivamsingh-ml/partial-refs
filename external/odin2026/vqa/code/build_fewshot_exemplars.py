@@ -29,20 +29,12 @@ Two modes:
                  so a skeleton that was never filled in cannot silently reach
                  the model.
 
-  --draft-visual-evidence
-                 Have a BIGGER model write the visual_evidence prose, given the
-                 image and the ALREADY-ESTABLISHED answer. This is rationale
-                 distillation, and it is safe here for one reason only: the
-                 label does not come from the drafter. The other fields are
-                 settled from the training report plus facts.structured, and
-                 the drafter is told not to re-judge them -- it only describes
-                 what in the image supports them. Letting it diagnose instead
-                 would turn a wrong answer into a confidently-worded exemplar,
-                 which is worse than having no exemplar at all.
+  (--draft-visual-evidence removed in partial-refs: it sent the image and the answer to an
+   external API, gpt-4o by default; audit V15, DECISIONS 2026-12-03. visual_evidence is written by hand.)
 
   --check-perceivable
                  Ask the STUDENT model (the local Qwen3.5-9B under test)
-                 whether it can actually see each feature the drafted prose
+                 whether it can actually see each feature the written prose
                  names. A stronger drafter cites cues the 9B cannot resolve --
                  faint periapical lucency, subtle trabecular texture -- and an
                  exemplar built on an invisible cue teaches the student to
@@ -51,7 +43,7 @@ Two modes:
                  the experiment silently. Anything unconfirmed here should be
                  rewritten around a coarser feature.
 
-Neither drafting mode marks an exemplar usable. Both leave "verified": false,
+No mode marks an exemplar usable. Exemplars stay "verified": false,
 and fewshot_probe.py refuses to run an unverified exemplar -- a human still
 reads the prose against the image. Drafting turns the human step from WRITING
 into REVIEWING; it does not remove it.
@@ -75,10 +67,9 @@ Usage
         --call 3d_left --cases A011,A064,A073 \\
         --out code/fewshot_examples/3d_left.json
 
-    # fill in every field EXCEPT visual_evidence (from the report + facts), then:
-    export OPENAI_API_KEY=sk-...
-    python3 code/build_fewshot_exemplars.py --draft-visual-evidence \\
-        --exemplar-file code/fewshot_examples/3d_left.json
+    # fill in every field EXCEPT visual_evidence (from the report + facts), then write
+    # visual_evidence by hand. (The --draft-visual-evidence mode, which sent the images and
+    # answers to an external API, was removed in partial-refs: audit V15, DECISIONS 2026-12-03.)
 
     # then ask the student model what it can actually see (needs the local server)
     python3 code/build_fewshot_exemplars.py --check-perceivable \\
@@ -356,73 +347,7 @@ def skeleton(pool_qa: Path, call: str, case_ids, fdis, out: Path):
           "run until they are written against the rendered images.")
 
 
-# ── Drafting visual_evidence with a bigger model ──────────────────────────
-
-DRAFT_SYSTEM = """\
-You are an expert dental/maxillofacial radiologist writing TEACHING captions
-for a CBCT reading exercise.
-
-The findings you are given are ALREADY ESTABLISHED from the written report and
-from the segmentation. They are not in question and you must not re-judge them,
-soften them, or contradict them. Your only job is to write, for each finding,
-the "visual_evidence" sentence: what in THIS image a reader should point at.
-
-Write for a reader with WEAKER eyes than yours. Every feature you name must be:
-  - LOCATABLE  -- say where it is (which tooth by FDI, which quadrant, which
-                  region), not just that it exists;
-  - COARSE     -- large and high-contrast enough to be unmistakable at this
-                  resolution. Do not cite fine texture, subtle gradients, or
-                  anything you would need to zoom in to confirm;
-  - RELATIONAL -- describe brightness, size and position RELATIVE to a named
-                  neighbouring structure ("brighter than the enamel of 45",
-                  "sits above the canal", "shorter than the adjacent roots"),
-                  because absolute descriptions are not checkable.
-
-Never hedge: no "possibly", "suggestive of", "cannot be excluded", "appears to
-may". If a finding's evidence is not clearly visible in this image, say plainly
-which part is not visible rather than inventing support for it.
-
-Never mention the report, the segmentation, the ground truth, or the fact that
-the answer was given to you. The sentence must read as a first-hand reading of
-the picture.
-
-Answer ONLY in valid JSON: one key per finding, one string value each. No
-prose, no markdown fences, no extra keys.
-"""
-
-DRAFT_USER_TEMPLATE = """\
-ESTABLISHED FINDINGS for this image (do not re-judge; describe the support):
-{answer_json}
-
-Write "visual_evidence" for each of these keys: {keys}
-
-One to three sentences each. Return exactly:
-{{{key_list}}}
-"""
-
-
-def _openai_client(base_url: str, api_key_env: str):
-    from openai import OpenAI
-    api_key = os.environ.get(api_key_env)
-    if not api_key:
-        raise SystemExit(
-            f"[FAIL] ${api_key_env} is not set. Export it before running:\n"
-            f"       export {api_key_env}=sk-...")
-    return OpenAI(base_url=base_url or None, api_key=api_key)
-
-
-def _plain_chat(client, model: str, messages: list, max_tokens: int = 2048) -> str:
-    """
-    A bare chat call, with NO extra_body.
-
-    run_vqa_inference.call_vllm_messages sends vLLM-specific parameters
-    (guided_json, chat_template_kwargs) in extra_body; the real OpenAI API
-    rejects unknown body parameters outright, so the drafter cannot reuse it.
-    """
-    resp = client.chat.completions.create(model=model, messages=messages,
-                                          max_tokens=max_tokens)
-    return resp.choices[0].message.content
-
+# ── Exemplar context ─────────────────────────────────────────────────────
 
 def _call_context(spec: dict, ex: dict, rows: dict, project_dir: Path):
     """(call_data, where) for one exemplar, from the pool qa_pairs."""
@@ -451,75 +376,6 @@ def _load_pool(spec: dict, project_dir: Path) -> dict:
                 row = json.loads(line)
                 rows[row["case_id"]] = row
     return rows
-
-
-def draft_visual_evidence(exemplar_file: Path, project_dir: Path, model: str,
-                          base_url: str, api_key_env: str):
-    spec = json.loads(exemplar_file.read_text(encoding="utf-8"))
-    rows = _load_pool(spec, project_dir)
-    client = _openai_client(base_url, api_key_env)
-
-    for ex in spec["exemplars"]:
-        call_data, where = _call_context(spec, ex, rows, project_dir)
-        answer = ex["answer"]
-
-        # Everything EXCEPT visual_evidence must already be filled in -- that
-        # is what makes this rationale distillation rather than diagnosis.
-        established = {fact: {k: v for k, v in fields.items()
-                              if k != "visual_evidence"}
-                       for fact, fields in answer.items()
-                       if isinstance(fields, dict)}
-        unfilled = [f"{fact}.{k}" for fact, fields in established.items()
-                    for k, v in fields.items()
-                    if isinstance(v, str) and v.startswith("TODO")]
-        if unfilled:
-            raise SystemExit(
-                f"[FAIL] {exemplar_file}: {ex['case_id']}/{where} still has "
-                f"unfilled answer fields: {unfilled}\n"
-                f"       Fill these from the report and facts.structured FIRST. "
-                f"The drafter writes prose, it does not decide findings.")
-
-        keys = sorted(established)
-        blocks = build_captioned_image_blocks(call_data.get("images", {}),
-                                              call_data.get("captions", {}))
-        if not blocks:
-            raise SystemExit(f"[FAIL] {ex['case_id']}/{where}: no image on disk")
-
-        user_text = DRAFT_USER_TEMPLATE.format(
-            answer_json=json.dumps(established, indent=2, ensure_ascii=False),
-            keys=", ".join(keys),
-            key_list=", ".join(f'"{k}": "..."' for k in keys))
-
-        print(f"[draft] {ex['case_id']}/{where} -> {len(keys)} finding(s) via {model}")
-        raw = _plain_chat(client, model,
-                          [{"role": "system", "content": DRAFT_SYSTEM},
-                           {"role": "user",
-                            "content": blocks + [{"type": "text", "text": user_text}]}])
-        try:
-            drafted = parse_json(raw)
-        except Exception as e:
-            print(f"  [WARN] unparseable draft ({e}) -- leaving this one alone")
-            continue
-
-        for fact in keys:
-            text = drafted.get(fact)
-            if isinstance(text, str) and text.strip():
-                answer[fact]["visual_evidence"] = text.strip()
-            else:
-                print(f"  [WARN] {fact}: drafter returned nothing")
-
-        ex["drafted_by"] = model
-        # Drafting never certifies an exemplar. fewshot_probe.py refuses to run
-        # while this is false, so a machine-written string cannot reach the
-        # model without a human having read it against the image.
-        ex["verified"] = False
-
-    exemplar_file.write_text(json.dumps(spec, indent=2, ensure_ascii=False),
-                             encoding="utf-8")
-    print(f"\nWrote {exemplar_file}")
-    print("Every exemplar is marked verified:false. Read each visual_evidence "
-          "against its image,\nthen run --check-perceivable, then set "
-          "\"verified\": true by hand.")
 
 
 # ── Can the student actually see it? ──────────────────────────────────────
@@ -758,8 +614,6 @@ def main():
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--candidates", action="store_true")
     mode.add_argument("--skeleton", action="store_true")
-    mode.add_argument("--draft-visual-evidence", action="store_true",
-                      help="a bigger model writes the prose for an already-filled answer")
     mode.add_argument("--fill-from-gt", action="store_true",
                       help="fill non-prose answer fields from parse_reports_to_gt.py "
                            "output, validating enums / reader agreement / presence")
@@ -786,10 +640,6 @@ def main():
                          "the repo-root outputs/ground_truth used for validate.")
     ap.add_argument("--project-dir", type=Path, default=Path("."),
                     help="root the pool's image paths are relative to")
-    # Drafting model: same env-var conventions as jobs/evaluation.sh's judge.
-    ap.add_argument("--draft-model", default=os.environ.get("OPENAI_MODEL", "gpt-4o"))
-    ap.add_argument("--draft-base-url", default=os.environ.get("OPENAI_BASE_URL", ""))
-    ap.add_argument("--api-key-env", default="OPENAI_API_KEY")
     # Student model, for --check-perceivable: the local server under test.
     ap.add_argument("--vllm-url", default="http://localhost:8000/v1")
     ap.add_argument("--student-model", default="qwen3.5-vl")
@@ -802,19 +652,14 @@ def main():
                      args.project_dir.resolve())
         return
 
-    if args.draft_visual_evidence or args.check_perceivable:
+    if args.check_perceivable:
         if not args.exemplar_file:
             ap.error("--exemplar-file is required for this mode")
         if not args.exemplar_file.exists():
             raise SystemExit(f"[FAIL] no exemplar file at {args.exemplar_file}")
         project_dir = args.project_dir.resolve()
-        if args.draft_visual_evidence:
-            draft_visual_evidence(args.exemplar_file, project_dir,
-                                  args.draft_model, args.draft_base_url,
-                                  args.api_key_env)
-        else:
-            check_perceivable(args.exemplar_file, project_dir,
-                              args.vllm_url, args.student_model)
+        check_perceivable(args.exemplar_file, project_dir,
+                          args.vllm_url, args.student_model)
         return
 
     if args.candidates:

@@ -22,13 +22,8 @@ RadFact is computed via the official `radfact_lite` PyPI package
                       supports provider="openai" with a custom base_url,
                       and vLLM's OpenAI-compatible server accepts the same
                       request shape (structured JSON-schema output).
-  openai           -- the real OpenAI API (api.openai.com), keyed from
-                      $OPENAI_API_KEY. This is what the original RadFact
-                      paper used, so it is the closer match to the
-                      challenge's own scoring, but it costs money: the
-                      pipeline is serial and issues roughly one chat
-                      completion per phrase per report (parse + entailment
-                      both ways), i.e. tens of calls per case.
+  (The 'openai' backend, which sent reports to the external OpenAI API, was
+   removed in partial-refs: audit V15, DECISIONS 2026-12-03. Local only.)
 
 Both paths go through the same radfact_lite code; only the ModelConfig
 differs, so scores are directly comparable modulo the judge model itself.
@@ -75,15 +70,6 @@ Usage:
       --model qwen3-14b-text \
       --batch-size 10 \
       --resume
-
-  # OpenAI judge (needs OPENAI_API_KEY in the environment; no GPU/vLLM):
-  python3 code/official_ranking.py \
-      --schema schema/schema.json \
-      --synthesized-dir outputs/aksssr_v4_validate/synthesized_reports \
-      --reports-dir test_5/dataset/reports \
-      --out-dir dataset/validate/reports \
-      --judge-backend openai \
-      --openai-model gpt-4o
 
   # Skip RadFact (e.g. if the vLLM structured-output call fails), BLEU/METEOR only:
   python3 code/official_ranking.py ... --no-radfact
@@ -313,18 +299,6 @@ class JudgeConfig:
 
     @classmethod
     def from_args(cls, args) -> "JudgeConfig":
-        if args.judge_backend == "openai":
-            cfg = cls("openai", args.openai_model, args.openai_base_url or None,
-                      args.openai_api_key_env, args.filter_normal_findings)
-            if not os.environ.get(cfg.api_key_env_var):
-                print(f"[FAIL] --judge-backend openai requires ${cfg.api_key_env_var} to be set.",
-                      file=sys.stderr)
-                sys.exit(1)
-            if cfg.model.lower().startswith(_TEMPERATURE_UNSUPPORTED_PREFIXES):
-                print(f"[WARN] Judge model '{cfg.model}' is a reasoning model; radfact_lite "
-                      f"sends temperature=0, which such models reject. Expect every call to "
-                      f"fail -- use a gpt-4o/gpt-4.1 class model instead.", file=sys.stderr)
-            return cfg
         # vLLM: OpenAI-compatible server, key is never checked by vLLM.
         os.environ.setdefault(args.vllm_api_key_env, "not-needed-for-vllm")
         return cls("vllm", args.model, args.vllm_url, args.vllm_api_key_env,
@@ -342,7 +316,7 @@ class JudgeConfig:
         )
 
     def describe(self) -> str:
-        target = self.base_url or "https://api.openai.com/v1 (default)"
+        target = self.base_url
         return f"backend={self.backend} model={self.model} endpoint={target}"
 
     def as_metadata(self) -> dict:
@@ -707,27 +681,15 @@ if __name__ == "__main__":
     ap.add_argument("--out-dir",          required=True)
 
     # ── RadFact judge backend ───────────────────────────────────────────
-    ap.add_argument("--judge-backend", choices=["vllm", "openai"], default="vllm",
-                    help="LLM backend for the RadFact judge: 'vllm' (default, local "
-                         "OpenAI-compatible server) or 'openai' (real OpenAI API, "
-                         "billed, needs $OPENAI_API_KEY)")
+    ap.add_argument("--judge-backend", choices=["vllm"], default="vllm",
+                    help="LLM backend for the RadFact judge: 'vllm' only (local "
+                         "OpenAI-compatible server; the external 'openai' backend was removed)")
     # vLLM backend
     ap.add_argument("--vllm-url",         default="http://localhost:8001/v1")
     ap.add_argument("--model",            default="qwen3-14b-text",
                     help="Served model name on the vLLM server (--judge-backend vllm)")
     ap.add_argument("--vllm-api-key-env", default="VLLM_DUMMY_KEY",
                     help="Env var holding the (ignored) API key sent to vLLM")
-    # OpenAI backend
-    ap.add_argument("--openai-model",     default="gpt-4o",
-                    help="OpenAI judge model (--judge-backend openai). Must support "
-                         "json_schema response_format AND temperature=0, so use a "
-                         "gpt-4o/gpt-4.1 class model, not a reasoning model "
-                         "(default: gpt-4o)")
-    ap.add_argument("--openai-base-url",  default=None,
-                    help="Override the OpenAI base URL (Azure/proxy). Leave unset for "
-                         "the real api.openai.com")
-    ap.add_argument("--openai-api-key-env", default="OPENAI_API_KEY",
-                    help="Env var holding the OpenAI API key (default: OPENAI_API_KEY)")
     ap.add_argument("--no-filter-normal-findings", dest="filter_normal_findings",
                     action="store_false", default=True,
                     help="Do NOT drop normal/negative phrases before entailment. By "
