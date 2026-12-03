@@ -376,16 +376,19 @@ def test_network_features_add_signal_on_the_same_teeth(tmp_path):
 
 
 def test_latent_plots_run_on_synthetic_tables(tmp_path):
+    """All 12 figures on synthetic tables: side tables, a classifier run, reports, parse, reader profiles, slices."""
+    import json
+
     from partialref.perception import latent_plots
 
     rng = np.random.default_rng(0)
     side = tmp_path / "side"
     side.mkdir()
-    teeth = {11, 16, 21, 26, 31, 36, 41, 46, 13, 24}
+    teeth = [11, 16, 21, 26, 31, 36, 41, 46, 13, 24]
     cases, roles = [], []
-    for i in range(24):
+    for i in range(36):
         c, role = [(f"P{i:03d}", "dev"), (f"F{i:03d}", "test"), (f"A{i:03d}", "external_A")][i % 3]
-        _side_table(side, c, teeth | {1, 2, 7}, {t: float(t % 10) for t in teeth}, nf=32)
+        _side_table(side, c, set(teeth) | {1, 2, 7}, {t: float(t % 10) for t in teeth}, nf=32)
         t = pd.read_csv(side / f"{c}.side.csv")                 # continuous features, like the real network
         fc = [x for x in t.columns if x.startswith("feat_")]
         t[fc] = t[fc] + rng.normal(size=(len(t), len(fc))) * t[fc].notna()
@@ -394,13 +397,33 @@ def test_latent_plots_run_on_synthetic_tables(tmp_path):
     pd.DataFrame({"case_id": cases, "centre": [c[0] for c in cases], "role": roles, "fold": 0}).to_csv(
         tmp_path / "splits.csv", index=False)
     dev = [c for c, r in zip(cases, roles) if r == "dev"]
-    lab = pd.DataFrame([{"case_id": c, "fdi_report": t} for c in dev for t in sorted(teeth)])
-    for f in TYPES:
-        lab[f] = (np.arange(len(lab)) % 7 == 0).astype(float)
-    lab.to_parquet(tmp_path / "labels.parquet")
-    assert latent_plots.main(["--side", str(side), "--splits", str(tmp_path / "splits.csv"), "--labels",
-                              str(tmp_path / "labels.parquet"), "--results-dir", str(tmp_path / "res")]) == 0
+    clf, man, parse, rd, sl = (tmp_path / x for x in ("clf", "man", "parse", "readers", "slices"))
+    for x in (clf, man, parse, rd, sl):
+        x.mkdir()
+    lab = pd.DataFrame([{"case_id": c, "fdi_report": t} for c in dev for t in teeth])
+    for k, f in enumerate(TYPES):
+        lab[f] = ((np.arange(len(lab)) + k) % 5 == 0).astype(float)
+    lab.to_parquet(clf / "tooth_labels.parquet")
+    pr = lab.melt(["case_id", "fdi_report"], TYPES, "finding_type", "y").assign(feature_set="basic+histogram")
+    pr["p"] = np.clip(pr["y"] * 0.8 + rng.random(len(pr)) * 0.3, 0, 1)
+    pr.to_parquet(clf / "predictions.parquet")
+    (clf / "provenance.json").write_text(json.dumps({"parse_run": str(parse), "manifest": str(man), "readers": str(rd),
+                                                     "min_n": 1}))
+    reps = pd.DataFrame([{"case_id": c, "report_id": f"{c}_{a}", "lang": "en", "report_x": a} for c in dev for a in (1, 2)])
+    reps.to_parquet(man / "reports.parquet")
+    reps[["case_id", "report_id"]].assign(error=None).to_parquet(parse / "extractions_en.parquet")
+    inst = [{"case_id": r.case_id, "report_id": r.report_id, "finding_type": f, "slot": str(t)}
+            for r in reps.itertuples() for f in TYPES for t in teeth
+            if lab.set_index(["case_id", "fdi_report"]).at[(r.case_id, t), f] == 1 and not (r.report_x == 2 and t == 16)]
+    pd.DataFrame(inst).to_parquet(parse / "instances_en.parquet")
+    pd.DataFrame([{"centre": "P", "author": 2, "finding_type": "Caries", "both": 5, "only_partner": 5, "rate_hi": 0.05}]
+                 ).to_csv(rd / "profiles.csv", index=False)
+    np.savez(sl / "slices.npz", slices=rng.integers(0, 255, (len(lab), 3, 112, 112), dtype=np.uint8),
+             case_id=lab["case_id"].to_numpy().astype(str), fdi_report=lab["fdi_report"].to_numpy())
+    assert latent_plots.main(["--side", str(side), "--splits", str(tmp_path / "splits.csv"), "--classifier-run", str(clf),
+                              "--slices", str(sl), "--results-dir", str(tmp_path / "res")]) == 0
     out = next((tmp_path / "res" / "perception").iterdir())
-    assert sorted(p.name for p in out.glob("*.png")) == ["1_all_structures.png", "2_teeth_by_type.png",
-                                                         "3_teeth_by_finding.png", "4_by_centre.png",
-                                                         "5_teeth_by_split.png"]
+    assert len(list(out.glob("*.png"))) == 12
+    summ = json.loads((out / "summary.json").read_text())
+    assert summ["n_teeth"] == {"all": 360, "dev": 120, "test": 120, "centre_A": 120}
+    assert set(summ["silence_map"]) == set(TYPES) and len(summ["gallery"]) == 12
