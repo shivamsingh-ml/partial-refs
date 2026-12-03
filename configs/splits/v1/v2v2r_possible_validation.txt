@@ -1,0 +1,34 @@
+# Test and centre-A cases that may be in V2V2R's 40 validation cases (its rules and silences were chosen on
+# those; audit V4). = cases of split v1 with role test/external_A that are in neither train_meta.cases (528)
+# nor train_meta.eval_cases (30) of models/Qwen3.5-9B-AWQ-dental-cbct-sft/merge_meta.json. Confirmed
+# validation cases among them (named in V2V2R's code comments): P452, S0027 (test); A008, A018, A022 (A).
+# Used for the sensitivity check: baseline scored with and without these cases. DECISIONS 2026-12-03.
+A008
+A013
+A018
+A019
+A022
+A029
+A034
+A037
+A038
+A039
+A041
+A060
+A078
+A080
+A092
+A097
+F003
+F004
+F009
+F027
+F036
+P014
+P104
+P123
+P397
+P452
+S0016
+S0017
+S0027

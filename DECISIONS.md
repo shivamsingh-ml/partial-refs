@@ -1112,3 +1112,16 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   change). V7: optional `VQA_DECODE_SEED` sends a per-request seed derived from the value, the request content and
   the resend number (same sampling as released, replayable; a resent truncated answer is still a fresh draw); the
   existing `TEMPERATURE` switch is not used, because greedy decoding would change V2V2R's method.
+- **V4: V2V2R's rules kept as released, with a contamination check (Shivam, 2026-12-03; replaces "(2) rules and
+  switches refitted on our development cases" of the baseline definition).** Mapping the tuned parts (code read):
+  the ten source rules (`source_rules.py` RULES), the report silences/sentence switches (`synthesize_report.py`) and
+  the maxilla constants are hard-coded choices made offline on V2V2R's 40 validation cases; nothing on the report path
+  reads references at run time; the training-side items (negative cap, pool selection, teacher evidence) are computed
+  over whatever cases are passed, so they see development cases only. Refitting the rules needs predictions of the
+  trained model; on development cases those are in-sample (the model is trained once on them), so a refit would not be
+  a clean copy of V2V2R's procedure and would cost GPU inference on 420 scans. Overlap with our split: V2V2R's
+  validation cases are not in its 528 training or 30 evaluation cases (`models/Qwen3.5-9B-AWQ-dental-cbct-sft/
+  merge_meta.json`); of the 64 such cases, 13 are in our test set and 16 in centre A; V2V2R's code comments name
+  P452 and S0027 (our test) and A008, A018, A022 (centre A) as validation cases. Decision: the baseline uses the
+  released rules; test and centre-A results of the baseline are reported for all cases and without the 29 possibly
+  contaminated ones (`configs/splits/v1/v2v2r_possible_validation.txt`, 13 test + 16 A). No GPU cost.
