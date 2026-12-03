@@ -141,6 +141,42 @@ def report_tooth_labels(teeth: pd.DataFrame, reps: pd.DataFrame, inst: pd.DataFr
     return pd.concat(out, ignore_index=True)
 
 
+def render_tooth(case_id: str, fdi_report: int, tf3_dir: Path) -> tuple[np.ndarray, bool]:
+    """Slice along the tooth axis (crown up, 28 mm, 0.25 mm pixels) from the ToothFairy3 image, as in tooth_slices,
+    but unwindowed: NaN outside the scan. Returns (plane, truncated). Manual masks are in the mirrored convention."""
+    import nibabel as nib
+    from scipy import ndimage
+
+    from partialref.audit.tf3_link import tf3_paths
+    from partialref.perception.tooth_features import mirror
+    from partialref.perception.tooth_slices import sample_plane, tooth_frame
+    img_p, lab_p = tf3_paths(case_id, tf3_dir)
+    I = np.asarray(nib.load(str(img_p)).dataobj, dtype=np.float32)
+    lab = nib.load(str(lab_p))
+    L = np.asarray(lab.dataobj).astype(np.int16)
+    spacing = np.asarray(lab.header.get_zooms()[:3], dtype=float)
+    fdi = mirror(int(fdi_report))
+    mb_full = (L == fdi) | (L == 100 + fdi)
+    bb = ndimage.find_objects(mb_full.astype(np.int8))[0]
+    truncated = any(sl.start == 0 or sl.stop == n for sl, n in zip(bb, L.shape))
+    pad = int(np.ceil(3.0 / spacing.min())) + 2
+    box = tuple(slice(max(sl.start - pad, 0), min(sl.stop + pad, n)) for sl, n in zip(bb, L.shape))
+    centre_box, (u, v, _w), *_ = tooth_frame(mb_full[box], L[box], spacing)
+    centre = centre_box + np.array([sl.start for sl in box]) * spacing
+    return sample_plane(I, centre, u, v, spacing), truncated
+
+
+def show_plane(ax, plane: np.ndarray) -> None:
+    """Window per image (1st-99.5th percentile inside the scan); outside the scan in dark blue."""
+    inside = np.isfinite(plane)
+    lo, hi = (np.percentile(plane[inside], [1, 99.5]) if inside.any() else (0, 1))
+    img = np.clip((np.nan_to_num(plane, nan=lo) - lo) / max(hi - lo, 1e-6), 0, 1)
+    rgb = np.repeat(img[..., None], 3, axis=2)
+    rgb[~inside] = (0.12, 0.16, 0.35)
+    ax.imshow(rgb)
+    ax.set_xticks([]); ax.set_yticks([])
+
+
 def main(argv: list[str] | None = None) -> int:
     import matplotlib
     matplotlib.use("Agg")
@@ -154,6 +190,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--classifier-run", required=True, type=Path,
                     help="tooth_classifier run with tooth_labels.parquet, predictions.parquet, provenance.json")
     ap.add_argument("--slices", required=True, type=Path, help="tooth_slices run folder (slices.npz)")
+    ap.add_argument("--tf3-dir", type=Path, default=None,
+                    help="ToothFairy3 folder: gallery slices re-sampled from the images (window per image, outside "
+                         "the scan marked) instead of the saved, scan-windowed slices")
     ap.add_argument("--results-dir", default=Path("results"), type=Path)
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
@@ -324,12 +363,12 @@ def main(argv: list[str] | None = None) -> int:
     skey = {(str(c), int(f)): i for i, (c, f) in enumerate(zip(z["case_id"], z["fdi_report"]))}
     has = np.array([(c, int(f)) in skey for c, f in zip(Td["case_id"], Td["fdi_report"])])
     km = KMeans(n_clusters=12, n_init=10, random_state=a.seed).fit(xd)
-    fig = plt.figure(figsize=(16, 12))
-    axm = fig.add_axes([0.25, 0.25, 0.5, 0.5])
+    fig = plt.figure(figsize=(16, 12.8))
+    axm = fig.add_axes([0.25, 0.25, 0.5, 0.48])
     axm.scatter(xd[:, 0], xd[:, 1], s=1, c=km.labels_, cmap="tab20", alpha=0.5, linewidths=0)
     axm.set_xticks([]); axm.set_yticks([])
-    pos = [(0.02 + 0.24 * i, 0.78) for i in range(4)] + [(0.02 + 0.24 * i, 0.02) for i in range(4)] + \
-          [(0.02, 0.52), (0.02, 0.27), (0.78, 0.52), (0.78, 0.27)]
+    pos = [(0.02 + 0.24 * i, 0.74) for i in range(4)] + [(0.02 + 0.24 * i, 0.02) for i in range(4)] + \
+          [(0.02, 0.50), (0.02, 0.26), (0.78, 0.50), (0.78, 0.26)]
     order = np.argsort(np.arctan2(km.cluster_centers_[:, 1] - xd[:, 1].mean(), km.cluster_centers_[:, 0] - xd[:, 0].mean()))
     S["gallery"] = []
     for (px, py), cl in zip(pos, order):
@@ -337,18 +376,25 @@ def main(argv: list[str] | None = None) -> int:
         if not len(cand):
             continue
         r = cand[np.argmin(np.linalg.norm(xd[cand] - km.cluster_centers_[cl], axis=1))]
-        img = slices[skey[(Td.at[r, "case_id"], int(Td.at[r, "fdi_report"]))], 0]
+        cid, fr = Td.at[r, "case_id"], int(Td.at[r, "fdi_report"])
         axi = fig.add_axes([px, py, 0.2, 0.2])
-        axi.imshow(img, cmap="gray", vmin=0, vmax=255)
-        axi.set_xticks([]); axi.set_yticks([])
+        if a.tf3_dir is not None:
+            plane, trunc = render_tooth(cid, fr, a.tf3_dir)
+            show_plane(axi, plane)
+        else:
+            axi.imshow(slices[skey[(cid, fr)], 0], cmap="gray", vmin=0, vmax=255)
+            axi.set_xticks([]); axi.set_yticks([])
+            trunc = bool(z["truncated"][skey[(cid, fr)]])
         tags = [FINDING_NAME[f] for f in FINDINGS if L.at[r, f] == 1]
-        axi.set_title(f"{Td.at[r, 'case_id']} tooth {int(Td.at[r, 'fdi_report'])}\n{', '.join(tags) or '-'}", fontsize=7)
+        axi.set_title(f"{cid} tooth {fr}{' (cut by field of view)' if trunc else ''}\n{', '.join(tags) or 'nothing reported'}",
+                      fontsize=7)
         axm.annotate(str(len(S["gallery"]) + 1), xd[r], fontsize=9, weight="bold")
         axi.text(3, 12, str(len(S["gallery"]) + 1), color="yellow", fontsize=10, weight="bold")
-        S["gallery"].append({"case_id": Td.at[r, "case_id"], "fdi_report": int(Td.at[r, "fdi_report"]),
-                             "cluster_size": int((km.labels_ == cl).sum()), "reported": tags})
-    fig.suptitle("Development teeth: 12 regions of the map, tooth nearest each region centre "
-                 "(slice along the tooth axis, crown up; slices from the manual-mask frame)", fontsize=10)
+        S["gallery"].append({"case_id": cid, "fdi_report": fr, "cluster_size": int((km.labels_ == cl).sum()),
+                             "reported": tags, "cut_by_field_of_view": bool(trunc)})
+    fig.text(0.5, 0.985, "Development teeth: 12 regions of the map, tooth nearest each region centre (slice along the "
+             "tooth axis, crown up, 28 mm" + ("; dark blue = outside the scan" if a.tf3_dir is not None else "") + ")",
+             ha="center", va="top", fontsize=10)
     fig.savefig(out / "09_gallery.png", dpi=150); plt.close(fig)
 
     # ---- 10 tooth arc
@@ -408,7 +454,8 @@ def main(argv: list[str] | None = None) -> int:
                     "numbers computed in the 30-d space, neighbours from other scans only"}
     (out / "summary.json").write_text(json.dumps(S, indent=2, default=str))
     write_provenance(out, extra={"run_id": out.name, "side": str(a.side), "splits": str(a.splits),
-                                 "classifier_run": str(a.classifier_run), "slices": str(a.slices)},
+                                 "classifier_run": str(a.classifier_run), "slices": str(a.slices),
+                                 "tf3_dir": str(a.tf3_dir) if a.tf3_dir else None},
                      packages=["numpy", "pandas", "scikit-learn", "matplotlib"])
     print(json.dumps(S, indent=1, default=str)[:4000])
     return 0

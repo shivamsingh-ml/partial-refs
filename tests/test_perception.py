@@ -419,7 +419,8 @@ def test_latent_plots_run_on_synthetic_tables(tmp_path):
     pd.DataFrame([{"centre": "P", "author": 2, "finding_type": "Caries", "both": 5, "only_partner": 5, "rate_hi": 0.05}]
                  ).to_csv(rd / "profiles.csv", index=False)
     np.savez(sl / "slices.npz", slices=rng.integers(0, 255, (len(lab), 3, 112, 112), dtype=np.uint8),
-             case_id=lab["case_id"].to_numpy().astype(str), fdi_report=lab["fdi_report"].to_numpy())
+             case_id=lab["case_id"].to_numpy().astype(str), fdi_report=lab["fdi_report"].to_numpy(),
+             truncated=np.zeros(len(lab), bool))
     assert latent_plots.main(["--side", str(side), "--splits", str(tmp_path / "splits.csv"), "--classifier-run", str(clf),
                               "--slices", str(sl), "--results-dir", str(tmp_path / "res")]) == 0
     out = next((tmp_path / "res" / "perception").iterdir())
@@ -427,3 +428,20 @@ def test_latent_plots_run_on_synthetic_tables(tmp_path):
     summ = json.loads((out / "summary.json").read_text())
     assert summ["n_teeth"] == {"all": 360, "dev": 120, "test": 120, "centre_A": 120}
     assert set(summ["silence_map"]) == set(TYPES) and len(summ["gallery"]) == 12
+
+
+def test_gallery_render_from_image_marks_outside_scan(tmp_path):
+    import nibabel as nib
+
+    from partialref.perception.latent_plots import render_tooth
+
+    I, L = _volume()                                         # tooth 36 in the manual (mirrored) numbering
+    (tmp_path / "imagesTr").mkdir()
+    (tmp_path / "labelsTr").mkdir()
+    aff = np.diag([0.3, 0.3, 0.3, 1.0])
+    nib.save(nib.Nifti1Image(I, aff), str(tmp_path / "imagesTr" / "ToothFairy3P_001_0000.nii.gz"))
+    nib.save(nib.Nifti1Image(L, aff), str(tmp_path / "labelsTr" / "ToothFairy3P_001.nii.gz"))
+    plane, trunc = render_tooth("P001", mirror(36), tmp_path)
+    assert plane.shape == (112, 112) and not trunc
+    assert np.isnan(plane).any() and np.isfinite(plane[56, 56])                 # 28 mm plane leaves the 21 mm volume
+    assert np.nanmax(plane[40:72, 50:62]) >= 1900                               # tooth intensity in the middle
