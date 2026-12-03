@@ -1102,3 +1102,13 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   (`VQA_STRICT_CALLS=1`, V8) with the template fallback off (`REPORT_FALLBACK_ON_ERROR=0`); the V3/V5/V7 correctness
   fixes. V4 (rules refitted on development cases) applies to both, since the released rules saw cases that may be in
   the test set.
+- **Remaining correctness items V2/V3/V5/V7 (2026-12-03).** V2 (reader-order tie in V2V2R's label merge): not changed.
+  Report files are read in sorted order (`parse_reports_to_gt.py` `sorted(glob)`), so the tie always goes to the same
+  reader: a fixed, reproducible rule and part of V2V2R's label method, which the baseline keeps; our system uses its
+  own labels. V3: optional `train_vision_lora.py --forbid-cases <file>` (fails if the file is empty or any training
+  case is in it; our runs pass the test + centre A list); training starts from the base model by default
+  (`--model models/Qwen3.5-9B-AWQ`), not from the released adapter. V5: optional `--seed-init` seeds the LoRA
+  initialisation; dropped rows already print one `[DROP]` line each, so our jobs count them from the log (no code
+  change). V7: optional `VQA_DECODE_SEED` sends a per-request seed derived from the value, the request content and
+  the resend number (same sampling as released, replayable; a resent truncated answer is still a fresh draw); the
+  existing `TEMPERATURE` switch is not used, because greedy decoding would change V2V2R's method.

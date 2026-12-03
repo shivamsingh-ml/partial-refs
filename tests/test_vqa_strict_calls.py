@@ -71,3 +71,43 @@ def test_strict_missing_images_count_as_a_failed_call(monkeypatch):
     monkeypatch.setattr(rvi, "build_call_prompt", lambda *a, **k: (None, None))
     with pytest.raises(RuntimeError, match="no images found on disk"):
         rvi.infer_call(None, "m", {}, "sys", "user", label="tooth 11")
+
+
+# ---- audit V7: optional per-request decoding seed
+class _FakeClient:
+    def __init__(self):
+        self.kwargs = []
+        self.chat = self
+        self.completions = self
+
+    def create(self, **kw):
+        self.kwargs.append(kw)
+
+        class _M:
+            content = '{"a": 1}'
+            reasoning_content = None
+
+        class _C:
+            message = _M()
+            finish_reason = "stop"
+
+        class _R:
+            choices = (_C(),)
+        return _R()
+
+
+def test_decode_seed_off_by_default(monkeypatch):
+    monkeypatch.setattr(rvi, "DECODE_SEED", "")
+    c = _FakeClient()
+    rvi.call_vllm(c, "m", "sys", [{"type": "text", "text": "q"}])
+    assert "seed" not in c.kwargs[0]
+
+
+def test_decode_seed_replayable_and_fresh_on_resend(monkeypatch):
+    monkeypatch.setattr(rvi, "DECODE_SEED", "7")
+    c = _FakeClient()
+    for resend in (0, 0, 1):
+        rvi.call_vllm(c, "m", "sys", [{"type": "text", "text": "q"}], resend=resend)
+    rvi.call_vllm(c, "m", "sys", [{"type": "text", "text": "other question"}])
+    s = [k["seed"] for k in c.kwargs]
+    assert s[0] == s[1] and s[2] != s[0] and s[3] != s[0] and all(0 <= x < 2 ** 31 for x in s)

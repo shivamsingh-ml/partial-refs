@@ -155,6 +155,20 @@ TEMPERATURE = os.environ.get("TEMPERATURE", "").strip()
 RETRY_TEMPERATURE = float(os.environ.get("RETRY_TEMPERATURE", "0.7"))
 
 
+# partial-refs, audit V7: sampling at the server default is unseeded, so two runs differ. VQA_DECODE_SEED=<int> keeps
+# the same sampling but sends a per-request seed derived from (this value, the request content, the resend number):
+# a run is replayable, and infer_call's resend of a truncated answer is still a fresh draw. Unset = submitted.
+DECODE_SEED = os.environ.get("VQA_DECODE_SEED", "").strip()
+
+
+def _request_seed(messages: list, resend: int) -> dict:
+    if DECODE_SEED == "":
+        return {}
+    import hashlib
+    h = hashlib.sha256(f"{DECODE_SEED}|{resend}|".encode() + json.dumps(messages, sort_keys=True).encode())
+    return {"seed": int.from_bytes(h.digest()[:4], "big") & 0x7FFFFFFF}
+
+
 def _sampling(attempt: int) -> dict:
     """Temperature for this attempt, or {} to take the server's default."""
     if TEMPERATURE == "":
@@ -167,7 +181,7 @@ def _sampling(attempt: int) -> dict:
 
 def call_vllm_messages(client, model: str, messages: list,
                        max_tokens: int = 4096, retries: int = 3,
-                       json_schema: Optional[dict] = None) -> Optional[str]:
+                       json_schema: Optional[dict] = None, resend: int = 0) -> Optional[str]:
     """
     Call vLLM (OpenAI-compatible chat completions) with retry logic, taking a
     FULL messages list.
@@ -224,6 +238,7 @@ def call_vllm_messages(client, model: str, messages: list,
                 messages=messages,
                 extra_body=extra_body,
                 **_sampling(attempt),
+                **_request_seed(messages, resend),
                 **fmt,
             )
             msg = resp.choices[0].message
@@ -248,13 +263,13 @@ def call_vllm_messages(client, model: str, messages: list,
 
 def call_vllm(client, model: str, system: str, user_blocks: list,
               max_tokens: int = 4096, retries: int = 3,
-              json_schema: Optional[dict] = None) -> Optional[str]:
+              json_schema: Optional[dict] = None, resend: int = 0) -> Optional[str]:
     """One system turn + one user turn -- the shape every pipeline call uses."""
     return call_vllm_messages(
         client, model,
         [{"role": "system", "content": system},
          {"role": "user", "content": user_blocks}],
-        max_tokens=max_tokens, retries=retries, json_schema=json_schema)
+        max_tokens=max_tokens, retries=retries, json_schema=json_schema, resend=resend)
 
 
 class IncompleteObject(ValueError):
@@ -877,7 +892,7 @@ def infer_call(client, model: str, call_data: dict, system: str, user_template: 
 
     for attempt in range(1, parse_retries + 1):
         raw = call_vllm(client, model, system, user_blocks, max_tokens=max_tokens,
-                        json_schema=json_schema)
+                        json_schema=json_schema, resend=attempt - 1)
 
         if debug:
             preview = raw[:500] if raw else repr(raw)
