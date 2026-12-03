@@ -1043,3 +1043,9 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   canals+pulp 0.57 / 0.63 / 0.75 / 0.76 / 0.78; ours 0.89 for teeth at round 55. Kept: it is V2V2R's recipe (the network
   serves the baseline and our system), the last rounds sharpen boundaries and small structures that the per-tooth
   features use, and a shorter schedule could not be compared without looking at the test set. Cost about 255 GPU-hours.
+- **Publication: one journal paper, no MICCAI 2027 version, no dentistry journal (Shivam, 2026-12-03).** The full story
+  (incomplete reports and silence, per-tooth system, comparison with V2V2R, centre A, dentist's check) goes into one
+  journal paper instead of an 8-page conference paper plus an extended journal version. Candidates, chosen when the
+  results are in: MedIA / IEEE TMI (methods, if the per-tooth model gains clearly), npj Digital Medicine / Radiology:
+  Artificial Intelligence (incomplete-reports and evaluation story). No dental journals. Replaces "target MICCAI 2027,
+  or MedIA" in `reports/PAPER_PLAN.md`.
