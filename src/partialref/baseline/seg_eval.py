@@ -16,8 +16,15 @@ reference, Dice 0) and extra (predicted, absent from the reference). Summary per
 Cheap check first: the same two steps on 3 development scans with V2V2R's released weights must give tooth Dice
 near the 0.98 found before (that network saw these scans); this tests orientation and scoring end to end.
 
-    python -m partialref.baseline.seg_eval predict --cases test|P001,F001 --splits configs/splits/v1/splits.csv \\
-        --tf4-dir <TF4> --model-root <dir with nnunet_seg/> --pred-dir <dir>
+Side outputs (audit S9): with SEG_SIDE_OUTPUTS=1 the same pass also writes <case>.side.csv, one row per network label
+(FDI scheme): expected volume, mean probability, fraction below 0.5, entropy, and mean/std of the 32 last-layer
+features (external/odin2026/task1_inference.SideOutputs). The mask does not change; `compare` checks that against
+masks made without the switch.
+
+    python -m partialref.baseline.seg_eval predict --cases test|dev|external_A|all|P001,F001 \\
+        --splits configs/splits/v1/splits.csv --tf4-dir <TF4> --model-root <dir with nnunet_seg/> --pred-dir <dir>
+    python -m partialref.baseline.seg_eval compare --cases P001,F001 --splits configs/splits/v1/splits.csv \\
+        --tf4-dir <TF4> --pred-dir <dir> --ref-pred-dir <dir made without side outputs>
     python -m partialref.baseline.seg_eval score --cases test|P001,F001 --splits configs/splits/v1/splits.csv \\
         --tf3-dir <TF3> --tf4-dir <TF4> --pred-dir <dir> --out results/seg/<run_id>
 """
@@ -46,10 +53,15 @@ GROUPS = {"teeth": list(TEETH), "pulp": [PULP], "jawbones": [1, 2], "alveolar_ca
           "pharynx": [7], "bridge_crown_implant": [8, 9, 10], "incisive_lingual_canals": sorted(CANALS.values())}
 
 
+ROLES = ("test", "dev", "external_A")
+
+
 def resolve_cases(spec: str, splits_csv: Path) -> list[str]:
     s = pd.read_csv(splits_csv)
-    if spec == "test":
-        return sorted(s.loc[s["role"] == "test", "case_id"])
+    if spec in ROLES:
+        return sorted(s.loc[s["role"] == spec, "case_id"])
+    if spec == "all":
+        return sorted(s.loc[s["role"].isin(ROLES), "case_id"])
     cases = [c.strip() for c in spec.split(",") if c.strip()]
     unknown = set(cases) - set(s["case_id"])
     if unknown:
@@ -69,16 +81,20 @@ def predict(cases: list[str], tf4_dir: Path, model_root: Path, pred_dir: Path) -
     os.environ.setdefault("NNUNET_SUBDIR", "nnunet_seg")
     sys.path.insert(0, str(ODIN))
     import SimpleITK as sitk
-    from segmentation import run_segmentation                  # the submitted code, unchanged
+    import segmentation
+    from segmentation import run_segmentation                  # the submitted code (S9 switch default off)
 
     import config                                              # the submitted config, as segmentation imported it
+    side = bool(config.SEG_SIDE_OUTPUTS)
     print(json.dumps({"NNUNET_MODEL_FOLDER": str(config.NNUNET_MODEL_FOLDER), "NNUNET_CHECKPOINT":
-                      config.NNUNET_CHECKPOINT, "USE_MIRRORING": bool(config.USE_MIRRORING)}), flush=True)
+                      config.NNUNET_CHECKPOINT, "USE_MIRRORING": bool(config.USE_MIRRORING),
+                      "SEG_MIN_SIZE_MM3": bool(config.SEG_MIN_SIZE_MM3), "SEG_SIDE_OUTPUTS": side}), flush=True)
     pred_dir.mkdir(parents=True, exist_ok=True)
     rows = []
     for cid in cases:
         out = pred_dir / f"{cid}.nii.gz"
-        if out.is_file():
+        side_out = pred_dir / f"{cid}.side.csv"
+        if out.is_file() and (side_out.is_file() or not side):
             rows.append({"case_id": cid, "seconds": None, "skipped": True, "axcodes": None, "error": None})
             continue
         t0 = time.time()
@@ -91,6 +107,17 @@ def predict(cases: list[str], tf4_dir: Path, model_root: Path, pred_dir: Path) -
             if not row["axcodes"].upper().startswith("L"):
                 raise ValueError(f"volume stored {row['axcodes']} (not L-first)")
             mask = run_segmentation(img)
+            if side:
+                so = segmentation._get_predictor().side_outputs
+                if so is None:
+                    raise RuntimeError("SEG_SIDE_OUTPUTS=1 but the predictor produced no side outputs")
+                tab = pd.DataFrame(so["rows"])
+                tab.insert(0, "case_id", cid)
+                for k, v in so["meta"].items():
+                    tab[k] = json.dumps(v) if isinstance(v, list) else v
+                stmp = pred_dir / f".{cid}.side.tmp.csv"
+                tab.to_csv(stmp, index=False)
+                stmp.rename(side_out)                          # written before the mask: mask present = case done
             tmp = pred_dir / f".{cid}.tmp.nii.gz"
             sitk.WriteImage(mask, str(tmp), True)
             tmp.rename(out)                                    # a killed job never leaves a half-written mask
@@ -99,6 +126,25 @@ def predict(cases: list[str], tf4_dir: Path, model_root: Path, pred_dir: Path) -
         row["seconds"] = round(time.time() - t0, 1)
         rows.append(row)
         print(json.dumps(row), flush=True)
+    return rows
+
+
+def compare(cases: list[str], pred_dir: Path, ref_dir: Path) -> list[dict]:
+    """Voxel-by-voxel comparison of two mask folders (S9 check: side outputs must not change the mask)."""
+    rows = []
+    for cid in cases:
+        pa, pb = pred_dir / f"{cid}.nii.gz", ref_dir / f"{cid}.nii.gz"
+        if not (pa.is_file() and pb.is_file()):                # failed prediction: reported, not counted as equal
+            rows.append({"case_id": cid, "same_grid": False, "n_vox": 0, "n_diff": -1,
+                         "missing": [str(x) for x in (pa, pb) if not x.is_file()]})
+            print(json.dumps(rows[-1]), flush=True)
+            continue
+        a, b = nib.load(str(pa)), nib.load(str(pb))
+        A, B = np.asarray(a.dataobj), np.asarray(b.dataobj)
+        same_grid = A.shape == B.shape and np.allclose(a.affine, b.affine, atol=1e-5)
+        rows.append({"case_id": cid, "same_grid": bool(same_grid), "n_vox": int(A.size),
+                     "n_diff": int((A != B).sum()) if same_grid else -1})
+        print(json.dumps(rows[-1]), flush=True)
     return rows
 
 
@@ -154,14 +200,15 @@ def summarise(df: pd.DataFrame, centre: dict[str, str]) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("mode", choices=["predict", "score"])
-    ap.add_argument("--cases", required=True, help="'test' or comma-separated case ids")
+    ap.add_argument("mode", choices=["predict", "score", "compare"])
+    ap.add_argument("--cases", required=True, help="'test', 'dev', 'external_A', 'all' or comma-separated case ids")
     ap.add_argument("--splits", required=True, type=Path)
     ap.add_argument("--tf3-dir", type=Path)
     ap.add_argument("--tf4-dir", required=True, type=Path)
     ap.add_argument("--model-root", type=Path)
     ap.add_argument("--pred-dir", required=True, type=Path)
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--ref-pred-dir", type=Path, help="compare: mask folder made without side outputs")
     ap.add_argument("--model", default="", help="score: model folder and checkpoint sha256, kept in provenance")
     ap.add_argument("--workers", type=int, default=4)
     a = ap.parse_args(argv)
@@ -171,6 +218,9 @@ def main(argv: list[str] | None = None) -> int:
         pd.DataFrame(rows).to_csv(a.pred_dir / "predict_times.csv", mode="a", index=False,
                                   header=not (a.pred_dir / "predict_times.csv").exists())
         return 0
+    if a.mode == "compare":
+        rows = compare(cases, a.pred_dir, a.ref_pred_dir)
+        return 0 if all(r["n_diff"] == 0 for r in rows) else 1
     with ProcessPoolExecutor(a.workers) as ex:
         res = ex.map(score_case, cases, [str(a.tf3_dir)] * len(cases), [str(a.tf4_dir)] * len(cases),
                      [str(a.pred_dir)] * len(cases))
