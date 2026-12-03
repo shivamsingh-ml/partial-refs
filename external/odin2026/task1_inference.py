@@ -49,9 +49,111 @@ def mask_to_bbox_slice(mask, return_coord=False):
     return slice(xmin, xmax), slice(ymin, ymax), slice(zmin, zmax)
 
 
+class SideOutputs:
+    """Audit S9: per-label confidence and network features, collected beside the mask path (never changes it).
+
+    Probabilities: softmax of each patch's prediction (after test-time mirroring), Gaussian-weighted and summed
+    in a separate accumulator, then divided by their sum over classes (= the Gaussian weight) -> a proper
+    per-voxel probability. The submitted path rescales each patch by its own max (`pred /= pred.max()/100`),
+    which is not a probability and changes the argmax where patches overlap, so it is left untouched and not
+    reused. Statistics are on the network grid (preprocessed spacing, cropped, before resampling and before
+    small-piece removal); a label's region is the voxels where it has the highest probability.
+
+    Features: input of the last 1x1 output layer (decoder.seg_layers[-1]) on the plain, un-mirrored pass only
+    (a mirrored pass describes the mirrored anatomy), Gaussian-weighted mean/std per label, a voxel's label
+    being the argmax of its patch's probabilities. Padding voxels are excluded from both.
+    """
+
+    def __init__(self, n_class, padded_shape, revert_slicer, patch_size, device):
+        self.device = device
+        self.n_class = n_class
+        # CPU float32: float16 underflows the Gaussian's corner weights (~1e-11) to 0 (largest scan: 15 GB, freed
+        # before the resampling step, which itself makes a float32 copy of the logits of the same size)
+        self.prob = torch.zeros((n_class, *padded_shape), dtype=torch.float32)
+        self.valid = torch.zeros(padded_shape, dtype=torch.bool)
+        self.valid[tuple(revert_slicer[1:])] = True
+        self.revert = tuple(revert_slicer[1:])
+        self.gauss = compute_gaussian(tuple(patch_size), sigma_scale=1. / 8, value_scaling_factor=1,
+                                      device=device, dtype=torch.float32)
+        self.f_w = self.f_s1 = self.f_s2 = None
+        self.captured = {}
+
+    def hook(self, module, inputs):                    # forward pre-hook: keep the first call = plain pass
+        if 'f' not in self.captured:
+            self.captured['f'] = inputs[0].detach()
+
+    @torch.inference_mode()
+    def add_patch(self, sl, logits):
+        """logits: (C, *patch) on the compute device, the TTA-averaged prediction the mask path also receives."""
+        p = torch.softmax(logits.float(), 0)
+        self.prob[sl] += (p * self.gauss).to(device='cpu')
+        f = self.captured.pop('f', None)
+        if f is None:
+            raise RuntimeError('S9: no feature captured for this patch')
+        f = f[0].float().flatten(1)                                                # (F, N)
+        w = (self.gauss * self.valid[tuple(sl[1:])].to(self.device)).flatten()
+        lab = p.argmax(0).flatten()
+        if self.f_w is None:
+            nf = f.shape[0]
+            self.f_w = torch.zeros(self.n_class, dtype=torch.float64, device=self.device)
+            self.f_s1 = torch.zeros((self.n_class, nf), dtype=torch.float64, device=self.device)
+            self.f_s2 = torch.zeros((self.n_class, nf), dtype=torch.float64, device=self.device)
+        fw = (f * w).T                                                               # (N, F)
+        nf = f.shape[0]
+        self.f_w += torch.bincount(lab, weights=w, minlength=self.n_class).double()
+        # per-patch sums in float32 (bounded GPU memory), totals across patches in float64
+        self.f_s1 += torch.zeros((self.n_class, nf), device=self.device).index_add_(0, lab, fw).double()
+        fw *= f.T
+        self.f_s2 += torch.zeros((self.n_class, nf), device=self.device).index_add_(0, lab, fw).double()
+
+    @torch.inference_mode()
+    def finish(self, voxel_mm3, label_map=None, chunk=8):
+        C = self.n_class
+        P = self.prob[(slice(None), *self.revert)]
+        dev = self.device
+        exp_vol = torch.zeros(C, dtype=torch.float64, device=dev)
+        n = torch.zeros(C, dtype=torch.float64, device=dev)
+        s_p = torch.zeros_like(n); n_low = torch.zeros_like(n); s_ent = torch.zeros_like(n)
+        for z0 in range(0, P.shape[1], chunk):
+            a = P[:, z0:z0 + chunk].to(dev)
+            p = a / a.sum(0, keepdim=True).clamp_min(1e-12)
+            exp_vol += p.sum(dim=(1, 2, 3)).double()
+            pmax, am = p.max(0)
+            ent = -(p * p.clamp_min(1e-12).log()).sum(0)
+            am = am.flatten()
+            n += torch.bincount(am, minlength=C).double()
+            s_p += torch.bincount(am, weights=pmax.flatten(), minlength=C).double()
+            n_low += torch.bincount(am, weights=(pmax < 0.5).float().flatten(), minlength=C).double()
+            s_ent += torch.bincount(am, weights=ent.flatten(), minlength=C).double()
+        fw = self.f_w.clamp_min(1e-12)[:, None]
+        f_mean = self.f_s1 / fw
+        f_std = (self.f_s2 / fw - f_mean ** 2).clamp_min(0).sqrt()
+        rows = []
+        for c in range(1, C):
+            k = float(n[c])
+            row = {'label': int(label_map[c]) if label_map is not None else c, 'net_class': c,
+                   'exp_vol_mm3': float(exp_vol[c]) * voxel_mm3, 'argmax_vox': int(k),
+                   'argmax_vol_mm3': k * voxel_mm3,
+                   'mean_p': float(s_p[c]) / k if k else float('nan'),
+                   'frac_p_lt_0.5': float(n_low[c]) / k if k else float('nan'),
+                   'mean_entropy': float(s_ent[c]) / k if k else float('nan'),
+                   'feat_weight': float(self.f_w[c])}
+            has_f = float(self.f_w[c]) > 0
+            for j in range(f_mean.shape[1]):
+                row[f'feat_mean_{j}'] = float(f_mean[c, j]) if has_f else float('nan')
+            for j in range(f_mean.shape[1]):
+                row[f'feat_std_{j}'] = float(f_std[c, j]) if has_f else float('nan')
+            rows.append(row)
+        meta = {'grid_shape': [int(s) for s in P.shape[1:]], 'voxel_mm3': float(voxel_mm3), 'n_class': C,
+                'n_features': int(f_mean.shape[1])}
+        return {'rows': rows, 'meta': meta}
+
+
 class CustomPredictor(nnUNetPredictor):
     def __init__(self, *args, explicit_half=False, export=False, tta_batch_size=1, lr_mapping=None, n_class=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.side_outputs_enabled = False   # audit S9: set True to fill self.side_outputs (default = as submitted)
+        self.side_outputs = None
         self.explicit_half = explicit_half
         self.export = export
         # if export:
@@ -210,10 +312,25 @@ class CustomPredictor(nnUNetPredictor):
         if not self.allow_tqdm and self.verbose:
             print(f'running prediction: {len(slicers)} steps')
 
+        side, hook = None, None
+        self.side_outputs = None
+        if getattr(self, '_s9_hook', None) is not None:   # left over from a scan that failed mid-way
+            self._s9_hook.remove()
+            self._s9_hook = None
+        if self.side_outputs_enabled:   # audit S9; the mask path below is unchanged either way
+            if self.tta_batch_size != 1 or self.export:
+                raise RuntimeError('S9 side outputs need tta_batch_size=1 (first network call = plain pass), no export')
+            side = SideOutputs(self.label_manager.num_segmentation_heads, data.shape[1:], slicer_revert_padding,
+                               self.configuration_manager.patch_size, compute_device)
+            hook = self._s9_hook = self.network.decoder.seg_layers[-1].register_forward_pre_hook(side.hook)
+
         with torch.autocast(self.device.type, enabled=not self.explicit_half):
             for sl in tqdm(slicers, disable=not self.allow_tqdm):
-                pred = self._internal_maybe_mirror_and_predict(data[sl][None].to(device=compute_device, non_blocking=True))[0].to(
-                    device=predicted_logits_device, dtype=interim_dtype)
+                raw = self._internal_maybe_mirror_and_predict(data[sl][None].to(device=compute_device, non_blocking=True))[0]
+                pred = raw.to(device=predicted_logits_device, dtype=interim_dtype)
+                if side is not None:
+                    side.add_patch(sl, raw)
+                del raw
                 pred /= (pred.max() / 100)
                 # pred /= 10 # doing this save ~0.02s per image lol
                 predicted_logits[sl] += (pred * gaussian)
@@ -227,6 +344,13 @@ class CustomPredictor(nnUNetPredictor):
             # revert padding
             predicted_logits = predicted_logits[(slice(None), *slicer_revert_padding[1:])]
 
+        if side is not None:
+            hook.remove()
+            self._s9_hook = None
+            self.side_outputs = side.finish(float(np.prod(self.configuration_manager.spacing)),
+                                            getattr(self, 'orig_mapping', None))
+            del side
+            gc.collect()
         return predicted_logits
 
     @torch.inference_mode()

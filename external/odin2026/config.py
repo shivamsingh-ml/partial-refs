@@ -62,6 +62,10 @@ USE_MIRRORING = _flag("USE_TTA", "1")
 # submitted. On: read them as voxels at 0.3 mm (the ToothFairy3 grid) and convert to the scan's voxel size, so a
 # piece is judged by its physical volume (audit S5; matters only for scans not at 0.3 mm, i.e. centre A).
 SEG_MIN_SIZE_MM3 = _flag("SEG_MIN_SIZE_MM3", "0")
+# Audit S9: also collect per-label probabilities and network features in the same pass (task1_inference.SideOutputs,
+# read from the predictor's .side_outputs after run_segmentation). DEFAULT OFF = as submitted; the mask is the same
+# either way.
+SEG_SIDE_OUTPUTS = _flag("SEG_SIDE_OUTPUTS", "0")
 
 
 # ── VLM report arm (CBCT_VQA pipeline) ────────────────────────────────────

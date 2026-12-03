@@ -32,7 +32,7 @@ import numpy as np
 import SimpleITK as sitk
 import torch
 
-from config import NNUNET_MODEL_FOLDER, NNUNET_CHECKPOINT, NNUNET_FOLDS, USE_MIRRORING, SEG_MIN_SIZE_MM3
+from config import NNUNET_MODEL_FOLDER, NNUNET_CHECKPOINT, NNUNET_FOLDS, USE_MIRRORING, SEG_MIN_SIZE_MM3, SEG_SIDE_OUTPUTS
 from task1_inference import BasePredictor, predict_semseg
 
 # LR label-swap pairs, copied verbatim from run_inference.py / the trainer.
@@ -61,6 +61,7 @@ def _get_predictor():
             n_class=47,
             verbose=False,
         )
+        p.side_outputs_enabled = SEG_SIDE_OUTPUTS   # audit S9; default off, mask unchanged either way
         p.initialize_from_trained_model_folder(
             str(NNUNET_MODEL_FOLDER),
             use_folds=NNUNET_FOLDS,
