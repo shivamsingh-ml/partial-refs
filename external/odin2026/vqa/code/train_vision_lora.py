@@ -310,6 +310,14 @@ def main() -> int:
                          "images, so a row-wise split leaks.")
     ap.add_argument("--limit", type=int, help="train on N rows (stage B)")
     ap.add_argument("--seed", type=int, default=42)
+    # partial-refs, audit V3/V5 (both optional; omitted = submitted behaviour)
+    ap.add_argument("--forbid-cases", type=Path, default=None,
+                    help="file of case ids that must not be trained on (our locked test set + centre A); "
+                         "the run fails if the file lists no case or if any training case is in it (audit V3: "
+                         "the built-in guards pass with 0 cases checked when their folders are missing)")
+    ap.add_argument("--seed-init", action="store_true",
+                    help="seed torch/numpy/random with --seed before the LoRA initialisation (audit V5: "
+                         "get_peft_model runs before any seed is set, so the initial adapter is not reproducible)")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--probe-backward", action="store_true",
                     help="one forward+backward, report the arm's gradient, and "
@@ -336,6 +344,14 @@ def main() -> int:
         sys.exit(f"[FAIL] §0: {len(leaked)} validate case(s) in the training "
                  f"rows: {sorted(leaked)[:8]}")
     print(f"[PASS] §0: no validate case in the pool ({len(forbidden)} checked)")
+    if args.forbid_cases is not None:     # partial-refs, audit V3
+        fc = {l.strip() for l in args.forbid_cases.read_text().splitlines() if l.strip() and not l.startswith("#")}
+        if not fc:
+            sys.exit(f"[FAIL] --forbid-cases {args.forbid_cases} lists no case: nothing would be checked")
+        hit = cases & fc
+        if hit:
+            sys.exit(f"[FAIL] {len(hit)} forbidden case(s) in the training rows: {sorted(hit)[:8]}")
+        print(f"[PASS] --forbid-cases: no forbidden case in the rows ({len(fc)} checked)")
 
     # §0b -- the held-out SCORING cases, which §0 above does not cover and by
     # construction cannot: they are training-split cases, so nothing about them
@@ -437,6 +453,14 @@ def main() -> int:
     model.gradient_checkpointing_enable()
     model.enable_input_require_grads()
 
+    if args.seed_init:                    # partial-refs, audit V5
+        import random
+
+        import numpy as np
+        random.seed(args.seed)
+        np.random.seed(args.seed)
+        torch.manual_seed(args.seed)
+        torch.cuda.manual_seed_all(args.seed)
     model = get_peft_model(model, lora_arms.lora_config(args.arm, args.rank))
     got = lora_arms.assert_arm(model, args.arm, args.rank)
     print(f"[PASS] arm {args.arm!r}: {got:,} trainable parameter(s)")
