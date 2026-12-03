@@ -373,3 +373,34 @@ def test_network_features_add_signal_on_the_same_teeth(tmp_path):
     ka = P[P.feature_set == "base"][["case_id", "fdi_report"]].to_numpy().tolist()
     kb = P[P.feature_set == "base+net"][["case_id", "fdi_report"]].to_numpy().tolist()
     assert ka == kb and ra["n_teeth"] == rb["n_teeth"] == len(df)
+
+
+def test_latent_plots_run_on_synthetic_tables(tmp_path):
+    from partialref.perception import latent_plots
+
+    rng = np.random.default_rng(0)
+    side = tmp_path / "side"
+    side.mkdir()
+    teeth = {11, 16, 21, 26, 31, 36, 41, 46, 13, 24}
+    cases, roles = [], []
+    for i in range(24):
+        c, role = [(f"P{i:03d}", "dev"), (f"F{i:03d}", "test"), (f"A{i:03d}", "external_A")][i % 3]
+        _side_table(side, c, teeth | {1, 2, 7}, {t: float(t % 10) for t in teeth}, nf=32)
+        t = pd.read_csv(side / f"{c}.side.csv")                 # continuous features, like the real network
+        fc = [x for x in t.columns if x.startswith("feat_")]
+        t[fc] = t[fc] + rng.normal(size=(len(t), len(fc))) * t[fc].notna()
+        t.to_csv(side / f"{c}.side.csv", index=False)
+        cases.append(c); roles.append(role)
+    pd.DataFrame({"case_id": cases, "centre": [c[0] for c in cases], "role": roles, "fold": 0}).to_csv(
+        tmp_path / "splits.csv", index=False)
+    dev = [c for c, r in zip(cases, roles) if r == "dev"]
+    lab = pd.DataFrame([{"case_id": c, "fdi_report": t} for c in dev for t in sorted(teeth)])
+    for f in TYPES:
+        lab[f] = (np.arange(len(lab)) % 7 == 0).astype(float)
+    lab.to_parquet(tmp_path / "labels.parquet")
+    assert latent_plots.main(["--side", str(side), "--splits", str(tmp_path / "splits.csv"), "--labels",
+                              str(tmp_path / "labels.parquet"), "--results-dir", str(tmp_path / "res")]) == 0
+    out = next((tmp_path / "res" / "perception").iterdir())
+    assert sorted(p.name for p in out.glob("*.png")) == ["1_all_structures.png", "2_teeth_by_type.png",
+                                                         "3_teeth_by_finding.png", "4_by_centre.png",
+                                                         "5_teeth_by_split.png"]
