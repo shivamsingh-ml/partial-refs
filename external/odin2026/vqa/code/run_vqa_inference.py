@@ -870,6 +870,8 @@ def infer_call(client, model: str, call_data: dict, system: str, user_template: 
     """
     user_blocks, json_schema = build_call_prompt(call_data, user_template, extra_fmt)
     if user_blocks is None:
+        if STRICT_CALLS:                 # audit V8: missing images are a failed call, not "nothing seen"
+            raise RuntimeError("no images found on disk")
         print(f"    [WARN] {label}: no images found on disk, skipping call", file=sys.stderr)
         return {}
 
@@ -924,6 +926,13 @@ TRUST_MODEL_ABSENCE = False
 # final summary can state how many reports are missing instead of leaving the
 # discrepancy (N predictions vs M reports) for someone to notice by hand.
 REPORT_FAILURES: List[tuple] = []
+
+# partial-refs, audit V8: a failed call used to become {} -- indistinguishable from "the model looked and saw
+# nothing" -- and the report then stated normality for what was never examined. VQA_STRICT_CALLS=1 records every
+# failed call; a case with any failed call gets no _pred.json / summary / report (its record goes to
+# {case}_pred.failed.json, so --resume retries it) and the run exits 1. Default "0" = submitted behaviour.
+STRICT_CALLS = os.getenv("VQA_STRICT_CALLS", "0").strip().lower() in ("1", "true", "yes", "on")
+CALL_FAILURES: List[tuple] = []
 
 
 # Which arch each dental_arch_findings_* fact covers, for model_absent_teeth.
@@ -1174,7 +1183,8 @@ def _install_stderr_router() -> _ThreadRoutedStderr:
 def run_calls_concurrently(jobs: List[Tuple[str, Callable[[], dict]]],
                            max_workers: int,
                            progress_every: int = 8,
-                           progress_prefix: str = "") -> List[dict]:
+                           progress_prefix: str = "",
+                           failures: Optional[list] = None) -> List[dict]:
     """Run (label, thunk) jobs against the server, returning results IN ORDER.
 
     Each thunk returns a parsed call result; an exception becomes {} with an
@@ -1185,6 +1195,8 @@ def run_calls_concurrently(jobs: List[Tuple[str, Callable[[], dict]]],
     max_workers <= 1 runs them sequentially and without the stderr router, so
     the old behaviour -- and the old log format -- is recoverable exactly with
     --max-concurrency 1.
+
+    failures (partial-refs, audit V8): if a list is given, (label, error) is appended for every failed call.
     """
     if not jobs:
         return []
@@ -1197,6 +1209,8 @@ def run_calls_concurrently(jobs: List[Tuple[str, Callable[[], dict]]],
             except Exception as e:
                 print(f"    [ERROR] {label}: {e}", file=sys.stderr)
                 results.append({})
+                if failures is not None:
+                    failures.append((label, str(e)[:300]))
             if progress_every and (i % progress_every) == 0:
                 print(f"    {progress_prefix}{i}/{len(jobs)} calls", file=sys.stderr)
         return results
@@ -1205,13 +1219,15 @@ def run_calls_concurrently(jobs: List[Tuple[str, Callable[[], dict]]],
     real_stderr = router._real
 
     def _worker(label: str, fn: Callable[[], dict]):
+        err = None
         with router.capture() as buf:
             try:
                 result = fn()
             except Exception as e:
                 print(f"    [ERROR] {label}: {e}", file=sys.stderr)
                 result = {}
-        return result, buf.getvalue()
+                err = str(e)[:300]
+        return result, buf.getvalue(), err
 
     results: List[Optional[dict]] = [None] * len(jobs)
     done = 0
@@ -1221,10 +1237,12 @@ def run_calls_concurrently(jobs: List[Tuple[str, Callable[[], dict]]],
         for fut in as_completed(futures):
             i = futures[fut]
             try:
-                result, logged = fut.result()
+                result, logged, err = fut.result()
             except Exception as e:                      # a worker itself died
                 label = jobs[i][0]
-                result, logged = {}, f"    [ERROR] {label}: {e}\n"
+                result, logged, err = {}, f"    [ERROR] {label}: {e}\n", str(e)[:300]
+            if err is not None and failures is not None:
+                failures.append((jobs[i][0], err))
             results[i] = result
             done += 1
             with _EMIT_LOCK:
@@ -1298,6 +1316,7 @@ def process_case(client, model: str, record: dict, out_dir: str,
             max_tokens=4096, debug=debug, label=label))
 
     # ── Run them ─────────────────────────────────────────────────────────
+    failed: Optional[list] = [] if STRICT_CALLS else None     # audit V8
     # A tooth only gets a composite because create_tooth_detail.py found its
     # label in the mask, so an image outranks a panoramic read that calls the
     # tooth absent -- the model reading a 2D projection is the weaker source.
@@ -1318,7 +1337,7 @@ def process_case(client, model: str, record: dict, out_dir: str,
         # The gate is live, so which teeth to ask about is not known until the
         # panoramic read is in: two batched phases, with a barrier between.
         global_results = run_calls_concurrently(
-            global_jobs, max_concurrency, progress_prefix=f"[{case_id}] global ")
+            global_jobs, max_concurrency, progress_prefix=f"[{case_id}] global ", failures=failed)
         absent = model_absent_teeth(merge_dicts(global_results))
         to_process = [fdi for fdi in has_image if fdi not in absent]
         print(f"  [{case_id}] dental_elements ({len(to_process)} teeth to call, "
@@ -1326,7 +1345,7 @@ def process_case(client, model: str, record: dict, out_dir: str,
               file=sys.stderr)
         tooth_results = run_calls_concurrently(
             [tooth_job(fdi) for fdi in to_process], max_concurrency,
-            progress_prefix=f"[{case_id}] teeth ")
+            progress_prefix=f"[{case_id}] teeth ", failures=failed)
 
     else:
         # Nothing in the tooth calls depends on the global ones, so the whole
@@ -1339,7 +1358,7 @@ def process_case(client, model: str, record: dict, out_dir: str,
         print(f"  [{case_id}] {len(jobs)} call(s), up to {max_concurrency} in flight...",
               file=sys.stderr)
         results = run_calls_concurrently(jobs, max_concurrency,
-                                         progress_prefix=f"[{case_id}] ")
+                                         progress_prefix=f"[{case_id}] ", failures=failed)
         global_results = results[:len(global_jobs)]
         tooth_results = results[len(global_jobs):]
         absent = model_absent_teeth(merge_dicts(global_results))
@@ -1378,6 +1397,16 @@ def process_case(client, model: str, record: dict, out_dir: str,
             prediction["teeth"][tooth_key] = {"detected": "no_image"}
 
     # ── Write output ─────────────────────────────────────────────────
+    if failed:                            # audit V8 (VQA_STRICT_CALLS=1): no prediction/summary/report
+        prediction["call_status"] = {"failed": [{"call": lab, "error": err} for lab, err in failed]}
+        if not dry_run:
+            fail_path = os.path.join(out_dir, f"{case_id}_pred.failed.json")
+            Path(fail_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(fail_path).write_text(json.dumps(prediction, indent=2))
+        CALL_FAILURES.append((case_id, len(failed)))
+        print(f"  [{case_id}] {len(failed)} failed call(s) -- no prediction written", file=sys.stderr)
+        return prediction
+
     if not dry_run:
         out_path = os.path.join(out_dir, f"{case_id}_pred.json")
         Path(out_path).parent.mkdir(parents=True, exist_ok=True)
@@ -1636,6 +1665,10 @@ if __name__ == "__main__":
 
     print(f"\n[INFO] Done: {processed} processed, {filled_in} filled in from an "
           f"existing prediction, {skipped} skipped", file=sys.stderr)
+    if CALL_FAILURES:                     # audit V8 (VQA_STRICT_CALLS=1)
+        print(f"[FAIL] {len(CALL_FAILURES)} case(s) had failed calls and got no prediction "
+              f"(details in <case>_pred.failed.json; rerun with --resume): "
+              f"{', '.join(c for c, _ in CALL_FAILURES)}", file=sys.stderr)
 
     if REPORT_FAILURES:
         print(f"[WARN] {len(REPORT_FAILURES)} case(s) produced a prediction but NO "
@@ -1647,3 +1680,5 @@ if __name__ == "__main__":
               file=sys.stderr)
         print("[WARN]   python code/generate_report_from_pred.py --pred-dir <dir> "
               "--out-dir <dir> --vllm-url ... --model ...", file=sys.stderr)
+    if CALL_FAILURES:                     # audit V8 (VQA_STRICT_CALLS=1): make the failure visible to the caller
+        sys.exit(1)
