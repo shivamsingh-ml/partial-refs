@@ -6,10 +6,10 @@ Report generators trained on incomplete clinical reports learn to stay silent; w
 generator that examines each tooth with a dedicated model, grounds checkable findings in the segmentation,
 and does not learn silence, and we evaluate it against image-derived truth instead of single reports.
 
-**Type:** journal paper, no conference version first (Shivam, 2026-12-03; DECISIONS). Methods paper (e.g. MedIA,
-IEEE TMI) if the per-tooth model gains clearly; otherwise the incomplete-reports and evaluation story with the
-per-tooth system as the proposed fix (e.g. npj Digital Medicine, Radiology: Artificial Intelligence). No dentistry
-journal. Journal chosen when the results are in.
+**Type:** journal paper, no conference version first (Shivam, 2026-12-03; DECISIONS). Main target MedIA or IEEE TMI;
+alternative Radiology: Artificial Intelligence (incomplete-reports and evaluation story with the per-tooth system as
+the proposed fix). No dentistry journal; npj Digital Medicine dropped (would need a second domain and a stronger
+clinical evaluation). Journal chosen when the results are in.
 
 ## What the paper contains
 

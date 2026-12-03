@@ -1049,3 +1049,6 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   results are in: MedIA / IEEE TMI (methods, if the per-tooth model gains clearly), npj Digital Medicine / Radiology:
   Artificial Intelligence (incomplete-reports and evaluation story). No dental journals. Replaces "target MICCAI 2027,
   or MedIA" in `reports/PAPER_PLAN.md`.
+- **Journal targets narrowed (Shivam, 2026-12-03).** npj Digital Medicine dropped: with one dataset and a dentist's sample
+  check, its bar (evidence beyond one domain, clinically convincing evaluation) is out of reach without a second domain
+  and a reader study. Main target MedIA / IEEE TMI; alternative Radiology: Artificial Intelligence.
