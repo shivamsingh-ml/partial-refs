@@ -1052,3 +1052,31 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
 - **Journal targets narrowed (Shivam, 2026-12-03).** npj Digital Medicine dropped: with one dataset and a dentist's sample
   check, its bar (evidence beyond one domain, clinically convincing evaluation) is out of reach without a second domain
   and a reader study. Main target MedIA / IEEE TMI; alternative Radiology: Artificial Intelligence.
+- **Segmentation retraining finished; S9 pass done; test Dice; step 2 run (2026-12-03).** Training: jobs 621380 -> 623016 ->
+  625015 -> 626522 -> 628882, all 1,500 rounds, `checkpoint_final.pth` (sha256 a7036317a084...) written 2026-12-02 14:35,
+  last running pseudo-Dice 0.955 (training scans; not a measure of overfitting). S9 code: cad3894 (predictor switch,
+  default off) and bbd0e34 (driver); 3-scan check job 630985 on the released weights: masks identical to the earlier
+  masks (0 differing voxels of 113 M), side tables plausible (tooth confidence median ~0.98), ~30 % slower per scan.
+  One pass, job 630992 at 674a308: 622/622 scans (420 development, 107 test, 95 centre A), masks + per-label tables in
+  `data/seg_eval/ours-a7036317a084-all-side`, 9 h 04 min, peak RAM 31 GB, no errors. Test Dice of the retrained
+  network (107 test scans, never seen in training; `results/seg/20261203-2151-674a308-seg-eval-ours-test-side-630992`):
+  teeth mean 0.898 / median 0.957 per scan (per tooth median 0.983; 66 of 2,141 teeth missed in 28 scans, 140 extra),
+  pulp 0.885 / 0.923, jawbones 0.953, alveolar canals 0.914, airway 0.978, bridge/crown/implant 0.695 (48 scans),
+  incisive/lingual canals 0.682; teeth by centre F 0.863, P 0.906, S 0.879.
+  Step 2 (candidate 2), code 0708fa6: quick run job 631353 and full run job 631401
+  (`results/perception/20261203-2210-a74d0f8-dirty-tooth-classifier-net`). The "-dirty" label: the job was submitted
+  while uncommitted edits to `latent_plots.py`/tests existed; the job used only tooth_classifier, compare_auc and
+  human_reference, unchanged since 0708fa6, so the numbers are unaffected (Shivam: note it, no rerun). A
+  ('basic+histogram') reproduced the 2026-11-17 reference bit for bit (26,411 predictions); B = A + 64 network features,
+  C = B + confidence, same 5,284 teeth (network found 5,283). AUC B - A [95 % paired case bootstrap, 1,000]: caries
+  +0.030 [-0.000, 0.059] (0.785 -> 0.815), periapical +0.004 [-0.015, 0.026], filling +0.002 [-0.010, 0.013],
+  crown/bridge 0.000 [-0.010, 0.009], root canal filling -0.001 [-0.007, 0.004]; C - B: periapical -0.018 [-0.030,
+  -0.005], others ~0. Sensitivity at the second dentist's false-positive rate (267 double-read cases), dentist / A / B:
+  caries 0.53 / 0.12 / 0.25, periapical 0.32 / 0.22 / 0.20, root canal filling 0.90 / 0.75 / 0.78, crown/bridge
+  0.63 / 0.61 / 0.61, filling 0.76 / 0.40 / 0.41. Development features are in-sample for the network: upper bound.
+  No decision taken on D2 (Shivam). Exploratory maps of the network features: `results/perception/20261203-2210-7f13587-latent-plots`
+  (code 7f13587): teeth group by tooth number (98 % nearest neighbour same number); positive share among 20 nearest
+  labelled neighbours, mentioned vs not mentioned: root canal filling 0.44 vs 0.02, crown/bridge 0.31 vs 0.05,
+  filling 0.17 vs 0.08; double reads, root canal filling: both yes 0.48, disagree 0.31, both no 0.02; distance to the
+  nearest development tooth (median, 30-d): development 1.16, test 1.21, centre A 2.94; teeth cut by the field of view
+  form their own region.
