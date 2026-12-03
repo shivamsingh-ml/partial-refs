@@ -3112,6 +3112,21 @@ def mask_says_maxilla_excluded(pred: Dict) -> bool:
     return _as_dict(_as_dict(pred.get("coverage")).get("maxilla")).get("bone") is False
 
 
+# partial-refs, audit V10(a): one sampled "not_included" answer deleted every maxilla fact and upper tooth read,
+# even when the mask carries the maxilla. VQA_FIX_MASK_KEEPS_MAXILLA=1 lets the mask overrule that answer, the
+# mirror of mask_says_maxilla_excluded overruling an "included". Default "0" = submitted behaviour.
+MASK_KEEPS_MAXILLA = os.getenv("VQA_FIX_MASK_KEEPS_MAXILLA", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def mask_says_maxilla_present(pred: Dict) -> bool:
+    """The mask has the maxilla: coverage says the bone is there, or an upper tooth got a composite (built only
+    when the mask carries that tooth label, run_vqa_inference writes detected == "yes")."""
+    if _as_dict(_as_dict(pred.get("coverage")).get("maxilla")).get("bone") is True:
+        return True
+    teeth = _as_dict(pred.get("teeth"))
+    return any(_as_dict(teeth.get(f"tooth_{fdi}")).get("detected") == "yes" for fdi in fdis_in_range(11, 28))
+
+
 def is_forced_excluded_case(case_id: Optional[str]) -> bool:
     """
     Sub-dataset is the case-ID prefix letter (A004, S0030) -- see CLAUDE.md.
@@ -3215,8 +3230,13 @@ def postprocess_prediction(pred: Dict, normalize: bool = True,
     # and fully_included keep everything -- see the rule above the constant.
     forced = is_forced_excluded_case(case_id)
     by_mask = mask_says_maxilla_excluded(pred)
-    if drop_excluded and (forced or by_mask
-                          or maxilla_included_answer(pred) == "not_included"):
+    by_answer = maxilla_included_answer(pred) == "not_included"
+    if by_answer and MASK_KEEPS_MAXILLA and not (forced or by_mask) and mask_says_maxilla_present(pred):
+        by_answer = False                 # audit V10(a): the mask overrules the answer on its own subject
+        if not quiet:
+            print(f"    [WARN] {case_id}: maxilla_scope says not_included but the mask carries the maxilla -- kept",
+                  file=sys.stderr)
+    if drop_excluded and (forced or by_mask or by_answer):
         # The mask overrules the model on its own subject. When the voxels
         # say there is no maxillary bone, the scope is rewritten too, not just
         # the facts nulled -- otherwise level stays "partial", bone_imaged

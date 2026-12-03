@@ -1091,3 +1091,14 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   one commit saying why; the review of the comments flagged under V15 remains Shivam's. Correctness fixes made
   regardless (no method change): mandatory case list asserted against the fold's test list (V3), training from the
   base model only (V3), seed set before the LoRA initialisation and dropped rows counted (V5), decoding seeded (V7).
+- **Baseline stays V2V2R as released; rule-bug fixes as a secondary comparison (Shivam, 2026-12-03; revises (3) of the
+  baseline definition above).** Concern: fixing V2V2R's bugs in the main baseline makes it a different system. All V10
+  fixes are post-processing switches (off by default = as released: `VQA_FIX_MASK_KEEPS_MAXILLA`,
+  `VQA_FIX_ABSENT_PATTERN`, `VQA_FIX_KEEP_NONWISDOM_IMPACTION`, `VQA_FIX_MASK_NONE_PROSTHETICS`), so one inference run
+  gives both: the main baseline with the switches off (bugs described in the paper) and "V2V2R + bug fixes" with them
+  on, a second CPU post-processing pass on the same model answers (no extra GPU). Not changed in either and not fixed:
+  impaction of an erupted, tipped tooth (V2V2R's schema definition) and the partial-maxilla absence gate (a tuned rule,
+  part of the V4 refit). Kept on in both because they do not change a successful run: strict handling of failed calls
+  (`VQA_STRICT_CALLS=1`, V8) with the template fallback off (`REPORT_FALLBACK_ON_ERROR=0`); the V3/V5/V7 correctness
+  fixes. V4 (rules refitted on development cases) applies to both, since the released rules saw cases that may be in
+  the test set.

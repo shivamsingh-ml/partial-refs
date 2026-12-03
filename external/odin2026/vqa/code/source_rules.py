@@ -47,6 +47,7 @@ impaction C-vs-E) rest on margins inside the noise of 40 cases.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -65,6 +66,23 @@ UNERUPTED = ("complete_bony_inclusion", "partially_erupted")
 # `location` votes on a side -- see THE RULE -- canal location.
 CANAL_TEETH = {"left": (36, 37, 38), "right": (46, 47, 48)}
 DEFAULT_CANAL_LOCATION = "lingual"
+
+def _env_on(name: str) -> bool:
+    return os.getenv(name, "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+# partial-refs, audit V10 (b, c). Default "0" = submitted behaviour.
+#  VQA_FIX_ABSENT_PATTERN=1: apply_absent rewrote the absent-teeth list but left the old pattern (e.g. a whole
+#    quadrant absent) in place; the pattern is now re-derived from the new list (postprocess_pred's classifier).
+#  VQA_FIX_KEEP_NONWISDOM_IMPACTION=1: apply_impaction rebuilt impacted_teeth from the wisdom teeth only, deleting
+#    an impacted canine or premolar the summary carried; non-wisdom entries are now kept.
+#  VQA_FIX_MASK_NONE_PROSTHETICS=1: the crown and implant rules took positions from the mask only when the mask had
+#    at least one, so a mask with none let every VLM crown / implant claim through unfiltered (the VLM's own implant
+#    positions score 0.00, see apply_implants); the mask's "none" now applies too -- only when the facts carry the
+#    list (key present), never when the facts are missing.
+FIX_ABSENT_PATTERN = _env_on("VQA_FIX_ABSENT_PATTERN")
+FIX_MASK_NONE_PROSTHETICS = _env_on("VQA_FIX_MASK_NONE_PROSTHETICS")
+FIX_KEEP_NONWISDOM_IMPACTION = _env_on("VQA_FIX_KEEP_NONWISDOM_IMPACTION")
 
 # Per-rule switches, on by default. Named for their sections in
 # postprocess_pipeline.md so a survey diff can be traced back to a paragraph.
@@ -149,6 +167,12 @@ def apply_absent(summary: Dict, facts: Dict, notes: List[str]) -> None:
             block = findings["absent_teeth"] = {}
         arch_absent = sorted(f for f in absent if f in fdis)
         before = sorted(_ints(block.get("teeth")))
+        if FIX_ABSENT_PATTERN:            # audit V10(b): re-derive the pattern from the new list
+            from postprocess_pred import (MANDIBLE_QUADRANTS, MAXILLA_QUADRANTS,
+                                          classify_absent_teeth_pattern)
+            quads = MANDIBLE_QUADRANTS if arch == "mandible" else MAXILLA_QUADRANTS
+            block.clear()
+            block.update(classify_absent_teeth_pattern(arch_absent, quads, True))
         block["teeth"] = arch_absent
         block["present"] = [f for f in fdis if f not in absent]
         block["source"] = "facts.teeth_absent, FOV-gated"
@@ -240,6 +264,10 @@ def apply_impaction(summary: Dict, pred: Dict, notes: List[str]) -> None:
                             "sources": ["composite_eruption"] if es_det else ["3d_render"],
                             "derived": "schema _definitions.impacted"})
         before = len(block.get("impacted_teeth") or [])
+        if FIX_KEEP_NONWISDOM_IMPACTION:  # audit V10(c): this rule only re-sources the wisdom teeth
+            wisdom = set(WISDOM_SLOT.values())
+            out += [e for e in (block.get("impacted_teeth") or [])
+                    if isinstance(e, dict) and e.get("tooth") not in wisdom]
         block["impacted_teeth"] = sorted(out, key=lambda e: e["tooth"])
         if before != len(out):
             notes.append(f"{arch}: impacted_teeth {before} -> {len(out)} (re-derived)")
@@ -274,6 +302,7 @@ def apply_restorations(summary: Dict, pred: Dict, facts: Dict,
     filling are one bright capped tooth at that resolution.
     """
     mask_crowns = {f for f in _ints(_d(facts.get("structured")).get("crowns"))}
+    crowns_known = isinstance(_d(facts.get("structured")).get("crowns"), list)   # audit V10(d)
     for arch, fdis in ARCH_FDIS.items():
         rs = _d(summary.get(arch)).get("restoration_summary")
         if not isinstance(rs, dict):
@@ -287,7 +316,7 @@ def apply_restorations(summary: Dict, pred: Dict, facts: Dict,
             groups["fillings"] = keep
             if before != len(keep):
                 notes.append(f"{arch}: fillings {before} -> {len(keep)} (composite only)")
-        if RULES["crown"] and mask_crowns:
+        if RULES["crown"] and (mask_crowns or (FIX_MASK_NONE_PROSTHETICS and crowns_known)):
             keep = sorted(f for f in fdis if f in mask_crowns)
             before = len(_ints(groups.get("crown")))
             groups["crown"] = keep
@@ -306,6 +335,12 @@ def apply_implants(summary: Dict, facts: Dict, notes: List[str]) -> None:
     """
     mask = {f for f in _ints(_d(facts.get("structured")).get("implants"))}
     if not mask:
+        if FIX_MASK_NONE_PROSTHETICS and isinstance(_d(facts.get("structured")).get("implants"), list):
+            for arch in ARCH_FDIS:            # audit V10(d): the mask's "no implant" applies too
+                pros = _d(_d(summary.get(arch)).get("prosthetics"))
+                if pros.get("implants"):
+                    notes.append(f"{arch}: implants {len(pros['implants'])} -> 0 (mask has none)")
+                    pros["implants"] = []
         return
     for arch, fdis in ARCH_FDIS.items():
         arch_block = summary.get(arch)
