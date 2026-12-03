@@ -1080,3 +1080,14 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   filling 0.17 vs 0.08; double reads, root canal filling: both yes 0.48, disagree 0.31, both no 0.02; distance to the
   nearest development tooth (median, 30-d): development 1.16, test 1.21, centre A 2.94; teeth cut by the field of view
   form their own region.
+- **Baseline definition for the retrained V2V2R report model (Shivam, 2026-12-03; `reports/V2V2R_CODE_AUDIT.md` Part 2).**
+  (1) Labels (V1): the baseline keeps V2V2R's own training labels (a finding no report mentions = not present); our
+  system trains with "not mentioned = unknown". The difference between the two is the comparison the paper makes.
+  (2) Rules and switches (V4): the ten source rules, the sentence switches and the statistics that were fitted on
+  V2V2R's 40 validation cases / all 622 references are refitted on our development cases only, so the baseline never
+  sees the locked test set or centre A. (3) Bugs (V8, V10, and the reader-order tie of V2): fixed and each fix listed
+  in the paper; method choices (silence rules, sentence switches, label rule) stay as designed. (4) External API code
+  paths (V15: `V/build_fewshot_exemplars.py`, `V/official_ranking.py --judge-backend openai`): removed from our copy,
+  one commit saying why; the review of the comments flagged under V15 remains Shivam's. Correctness fixes made
+  regardless (no method change): mandatory case list asserted against the fold's test list (V3), training from the
+  base model only (V3), seed set before the LoRA initialisation and dropped rows counted (V5), decoding seeded (V7).
