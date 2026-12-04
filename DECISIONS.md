@@ -1125,3 +1125,22 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   P452 and S0027 (our test) and A008, A018, A022 (centre A) as validation cases. Decision: the baseline uses the
   released rules; test and centre-A results of the baseline are reported for all cases and without the 29 possibly
   contaminated ones (`configs/splits/v1/v2v2r_possible_validation.txt`, 13 test + 16 A). No GPU cost.
+- **Training-row recipe of the released V2V2R report model (arm 6), from V2V2R's development history
+  (2026-12-04; corrects the training base in "Remaining correctness items V2/V3/V5/V7").** Source: full project
+  backup from V2V2R's author (~/TF4_Chen_Backup, sha256 e5c4eac8…, not in git), its git history and job logs.
+  The released adapter (`vsft_arm6`, merge commit 05209fe) was trained on 2026-08-16 (job 556541: 558 cases ->
+  10,207 rows; 30 cases / 687 rows held out for eval loss; 9,520 rows over 528 cases; vision+language, rank 16,
+  2 epochs, lr 1e-4, grad-accum 16, evidence weight 0.04; base bf16 Qwen3.5-9B, merged into AWQ, job 556543).
+  Rows: `build_sft_targets.py` at e6d1216 with `--include-arch --evidence-from <evidence_27b_screened>
+  --supervise maxilla_sinus_left.scope maxilla_sinus_right.scope --neg-cap 6.0 --seed 42` on payload_training_582,
+  no --case-list (flag set pinned by a byte-identical rebuild, commit f0bfd0c). The visual_evidence field held
+  Qwen3.5-27B teacher prose screened by the 9B student (min-visible 0.5) in 20,878 tooth fields, empty in 9,572
+  tooth fields and in all 13,346 arch fields. The public repository's "arm-6-no-evidence" config
+  (--allow-empty-evidence, evidence weight 0) is a later retrain (2026-08-22, `vsft_arm6_no_evidence`), not the
+  released model; the arm-6 row file was overwritten that day. Decision: the baseline rebuilds the arm-6 rows
+  with this recipe from the backup's inputs (teacher drafts reused, no teacher run) and checks the counts above
+  (10,801 rows, 20,878 / 9,572 / 13,346) before training. The three evidence conditions are kept as released.
+  Training from `models/Qwen3.5-9B` (bf16), not the AWQ default of the submitted train_vision_lora.py.
+  The 40 validate cases V2V2R's training guard checks are listed in the backup
+  (outputs/aksssr_v7_base/vsft_arm6_e1_validate); to replace the 29 "possible" cases after a check.
+  Questions left for V2V2R's authors: none.
