@@ -1144,3 +1144,15 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   The 40 validate cases V2V2R's training guard checks are listed in the backup
   (outputs/aksssr_v7_base/vsft_arm6_e1_validate); to replace the 29 "possible" cases after a check.
   Questions left for V2V2R's authors: none.
+- **Released V2V2R arm-6 training rows reproduced exactly from V2V2R's backup (2026-12-04).** Job 632009 (e38f483,
+  CPU; `results/baseline/20261204-1419-e38f483-arm6-rows-ground_truth_human-632009`): the submitted
+  `build_sft_targets.py` with the e6d1216 port (2d451bf), the schema as committed at e6d1216 (sha256 8a91c0a7cf39 =
+  the payload's pin), payload_training_582, the backup's `dataset/training/outputs/ground_truth_human` (files dated
+  2026-08-19) and the arm-6 flags gives 10,801 rows (6,567 tooth + 4,234 arch) in the same order as V2V2R's
+  2026-08-22 file, 0 rows differing outside visual_evidence, 20,878 tooth fields with teacher prose and all 13,346
+  arch fields empty, as V2V2R's commit f0bfd0c reports; dropped calls 4,935 no image / 7,122 no GT block, as in
+  V2V2R's 2026-08-15 log. The backup's `ground_truth` folder (files dated 2026-09-30) is a later version and does
+  not reproduce the rows (job 631981: 10,620 rows, 181 teeth missing from the GT, 1,994 rows with other answers).
+  Empty tooth evidence fields: 13,539 here (= 34,417 tooth evidence fields - 20,878 with prose) against 9,572 in
+  f0bfd0c, which counts something not defined in the commit; the rows themselves agree. Open (Shivam): how the
+  baseline's rows for our development cases handle cases without V2V2R's August answers or teacher prose.
