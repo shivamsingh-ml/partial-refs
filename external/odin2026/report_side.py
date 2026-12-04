@@ -94,6 +94,12 @@ def generate_report(cbct_image: sitk.Image, mask_image: sitk.Image, facts) -> st
         # competition_runner.py --serve-only). Unset = unchanged behaviour (one server per case).
         if os.getenv("VLM_EXTERNAL_SERVER", "") == "1":
             cmd.append("--external-server")
+        # partial-refs: VLM_STOP_BEFORE_INFERENCE=1 runs facts audit, images and qa_pairs only
+        # (competition_runner.py --no-server: no vLLM, no GPU) and returns an empty report; used to build
+        # training questions with the submitted code. Unset = unchanged behaviour.
+        stop_before_inference = os.getenv("VLM_STOP_BEFORE_INFERENCE", "") == "1"
+        if stop_before_inference:
+            cmd.append("--no-server")
         # State of the compile cache, logged explicitly: a miss is silent
         # otherwise, and the difference is ~200s of startup.
         _cr = os.getenv("VLLM_CACHE_ROOT", "")
@@ -112,6 +118,10 @@ def generate_report(cbct_image: sitk.Image, mask_image: sitk.Image, facts) -> st
               f"after {time.time() - t0:.1f}s", flush=True)
         if rc != 0:
             raise RuntimeError(f"competition_runner failed (rc={rc})")
+        if stop_before_inference:
+            if not (out_dir / "qa_pairs.jsonl").exists():
+                raise RuntimeError("VLM_STOP_BEFORE_INFERENCE: no qa_pairs.jsonl written")
+            return ""
 
         rep_p = out_dir / "reports" / f"{case_id}.txt"
         if not rep_p.exists():
@@ -135,7 +145,9 @@ def generate_report(cbct_image: sitk.Image, mask_image: sitk.Image, facts) -> st
         # not the images) before the temp dir is deleted. Unset = unchanged behaviour.
         keep = os.getenv("KEEP_VQA_DIR", "").strip()
         if keep and (work / "out").exists():
-            shutil.copytree(work / "out", Path(keep), ignore=shutil.ignore_patterns("images"), dirs_exist_ok=True)
+            # partial-refs: KEEP_VQA_IMAGES=1 keeps the rendered images too (training questions need them).
+            ign = None if os.getenv("KEEP_VQA_IMAGES", "") == "1" else shutil.ignore_patterns("images")
+            shutil.copytree(work / "out", Path(keep), ignore=ign, dirs_exist_ok=True)
         shutil.rmtree(work, ignore_errors=True)
 
 
