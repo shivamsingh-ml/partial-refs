@@ -1156,3 +1156,14 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   Empty tooth evidence fields: 13,539 here (= 34,417 tooth evidence fields - 20,878 with prose) against 9,572 in
   f0bfd0c, which counts something not defined in the commit; the rows themselves agree. Open (Shivam): how the
   baseline's rows for our development cases handle cases without V2V2R's August answers or teacher prose.
+- **Baseline training rows for our development cases: inputs (Shivam, 2026-12-04).** (1) Cases: all 420
+  development cases. 370 have V2V2R's August answers, question file and screened teacher prose; 28 have answers
+  but no prose (26 of them were in arm 6's training with empty prose, 2 in V2V2R's held-out 24) and keep empty
+  prose, as in arm 6; 22 are V2V2R's own validation cases (never in its training): included, with answers from
+  the backup's dataset/validate/outputs/ground_truth (dated 2026-08-19) and empty prose (option A; B = leave out,
+  C = new teacher run, not chosen). (2) Images and questions: V2V2R rendered its training images from its own
+  segmentation's predicted masks (backup: gen_images_cpu jobs 555739-555778 read dataset/training/masks, a pool of
+  {case}.nii.gz + {case}.json facts written by segmentation inference, including 85 centre-A cases, which have no
+  manual masks). The baseline therefore renders from our retrained segmentation's masks
+  (data/seg_eval/ours-a7036317a084-all-side), with the submitted pipeline stopped before the model
+  (VLM_STOP_BEFORE_INFERENCE, KEEP_VQA_IMAGES; jobs/v2v2r_questions.sbatch). CPU only.
