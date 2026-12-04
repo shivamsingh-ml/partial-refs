@@ -1167,3 +1167,11 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   manual masks). The baseline therefore renders from our retrained segmentation's masks
   (data/seg_eval/ours-a7036317a084-all-side), with the submitted pipeline stopped before the model
   (VLM_STOP_BEFORE_INFERENCE, KEEP_VQA_IMAGES; jobs/v2v2r_questions.sbatch). CPU only.
+- **Baseline training rows, step 2: assembly and a known limitation (2026-12-04).** `partialref.baseline.v2v2r_rows`
+  + `jobs/v2v2r_rows.sbatch` join the step-1 questions (image paths redirected to the kept images), link V2V2R's
+  August answers (398 cases from ground_truth_human, 22 from validate/outputs/ground_truth, same 2026-08-19
+  version) and run the submitted build_sft_targets.py with the arm-6 recipe (schema = submitted
+  vqa/schema/schema.json, byte-identical to e6d1216, sha256 8a91c0a7cf39). Limitation, stated in the paper: the
+  reused teacher prose (370 cases) was written and screened against images rendered from V2V2R's original
+  segmentation; our images come from our retrained segmentation, so prose and image can differ in detail for the
+  same tooth. A new teacher run on our images (GPU) is the alternative, not chosen.
