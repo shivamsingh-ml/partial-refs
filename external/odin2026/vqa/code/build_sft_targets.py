@@ -83,8 +83,10 @@ import random
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "code"))
+# partial-refs: VQA_SFT_ROOT points the data root (images, schema, dataset/validate) at another
+# project tree, e.g. V2V2R's backup, without moving the code; unset = as submitted.
+ROOT = Path(os.environ.get("VQA_SFT_ROOT") or Path(__file__).resolve().parent.parent).resolve()
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # = ROOT / "code" when unset, as submitted
 
 import run_vqa_inference as RVI          # noqa: E402  -- prompt parity, §3.4
 
