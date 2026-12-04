@@ -17,19 +17,23 @@ cd "$PROJECT_DIR"
 BACKUP=${BACKUP:-$HOME/TF4_Chen_Backup}
 P=$BACKUP/extract/project_ToothFairy4
 ROOT=$BACKUP/rebuild_root
-OUTROWS=$BACKUP/rebuild/sft_targets_arm6.jsonl
+OUTROWS=$BACKUP/rebuild/sft_targets_arm6_${GT_SUBDIR:-ground_truth}.jsonl
 REF=$P/outputs/training_results/vsft_pool_training/sft_targets.jsonl
+# ground-truth folder under dataset/training/outputs/: ground_truth (files dated 2026-09-30, after both builds)
+# or ground_truth_human (dated 2026-08-19, between the last GT job 2026-08-12 and the reference build 2026-08-22)
+GT_SUBDIR=${GT_SUBDIR:-ground_truth}
+GT=$P/dataset/training/outputs/$GT_SUBDIR
 echo "node=$(hostname) job=${SLURM_JOB_ID:-none} start=$(date -Is) sha=$(git rev-parse --short HEAD)"
 
 # 1. inputs not extracted yet: payload, schema, ground truth, validate list (symlinks, names only)
-if [ ! -s "$P/outputs/training_results/payload_training_582/qa_pairs.jsonl" ] || [ ! -d "$P/dataset/training/outputs/ground_truth" ] \
+if [ ! -s "$P/outputs/training_results/payload_training_582/qa_pairs.jsonl" ] || [ ! -d "$GT" ] \
    || [ ! -d "$P/dataset/validate/images" ]; then
   zstd -dc "$BACKUP/project_ToothFairy4_final.tar.zst" | tar -xf - -C "$BACKUP/extract" --wildcards \
     "project_ToothFairy4/outputs/training_results/payload_training_582/*" \
-    "project_ToothFairy4/dataset/training/outputs/ground_truth/*" \
+    "project_ToothFairy4/dataset/training/outputs/$GT_SUBDIR/*" \
     "project_ToothFairy4/dataset/validate/images/*"
 fi
-echo "ground truth files: $(ls "$P/dataset/training/outputs/ground_truth" | wc -l)  validate: $(ls "$P/dataset/validate/images" | wc -l)"
+echo "ground truth ($GT_SUBDIR) files: $(ls "$GT" | wc -l)  validate: $(ls "$P/dataset/validate/images" | wc -l)"
 
 # 2. schema as committed at V2V2R e6d1216 (the working-tree copy in the backup was edited on 2026-08-31);
 #    must equal the payload's SCHEMA.sha256 pin (the build checks it and stops otherwise)
@@ -45,7 +49,7 @@ python -m partialref.baseline.arm6_rows stage --ref "$REF" --backup "$P" --root 
 mkdir -p "$(dirname "$OUTROWS")"
 ( cd "$ROOT" && VQA_SFT_ROOT="$ROOT" python "$PROJECT_DIR/external/odin2026/vqa/code/build_sft_targets.py" \
     --qa-jsonl "$P/outputs/training_results/payload_training_582/qa_pairs.jsonl" \
-    --gt-dir "$P/dataset/training/outputs/ground_truth" \
+    --gt-dir "$GT" \
     --include-arch \
     --evidence-from "$P/outputs/training_results/vsft_pool_training/evidence_27b_screened" \
     --supervise maxilla_sinus_left.scope maxilla_sinus_right.scope \
@@ -53,7 +57,7 @@ mkdir -p "$(dirname "$OUTROWS")"
     --out "$OUTROWS" )
 
 # 4. compare with the reference (all fields except visual_evidence) and count visual_evidence
-RUN=$(python -c "from partialref.provenance import make_run_id; print(make_run_id('arm6-rows-${SLURM_JOB_ID:-none}'))")
+RUN=$(python -c "from partialref.provenance import make_run_id; print(make_run_id('arm6-rows-${GT_SUBDIR}-${SLURM_JOB_ID:-none}'))")
 python -m partialref.baseline.arm6_rows check --ref "$REF" --rebuilt "$OUTROWS" --out "results/baseline/$RUN"
 echo "results: results/baseline/$RUN"
 echo "done=$(date -Is)"
