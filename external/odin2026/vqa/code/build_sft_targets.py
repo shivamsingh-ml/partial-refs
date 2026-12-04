@@ -265,8 +265,14 @@ def facts_in_call(call: dict) -> list:
 
 
 def build_arch_row(case_id: str, call_key: str, call: dict, gt_global: dict,
-                   order: dict, evidence: dict | None, supervise_evidence: bool = False):
+                   order: dict, evidence: dict | None, supervise_evidence: bool = False,
+                   arch_refused: set | None = None):
     """One SFT row for a panoramic / 3D / sinus call, or (None, reason)."""
+    # partial-refs: ported from V2V2R commit e6d1216 (2026-08-16), the version that built the
+    # released arm-6 rows: --supervise can free a dotted fact_id.field from ARCH_REFUSED.
+    # None = ARCH_REFUSED = behaviour as submitted.
+    if arch_refused is None:
+        arch_refused = ARCH_REFUSED
     images = {k: v for k, v in (call.get("images") or {}).items()
               if v and (ROOT / v).exists()}
     if not images:
@@ -296,7 +302,7 @@ def build_arch_row(case_id: str, call_key: str, call: dict, gt_global: dict,
                                 and text.strip()) else "evidence")
             elif key in ARCH_PROSE or field in PROSE_FIELDS:
                 why = "prose"
-            elif key in ARCH_REFUSED:
+            elif key in arch_refused:
                 why = "refused"
             elif key in ARCH_GATES:
                 gate_field, ok = ARCH_GATES[key]
@@ -542,6 +548,13 @@ def main() -> int:
     refused = set(args.refuse) if args.refuse is not None else set(DEFAULT_REFUSED)
     refused -= set(args.supervise)
     print(f"[INFO] refused fields: {sorted(refused) or 'none'}")
+    # partial-refs (V2V2R e6d1216): dotted --supervise keys free arch fields; without them
+    # arch_refused == ARCH_REFUSED, as submitted.
+    arch_refused = set(ARCH_REFUSED) - set(args.supervise)
+    if args.include_arch:
+        freed = set(ARCH_REFUSED) & set(args.supervise)
+        print(f"[INFO] refused arch fields: {sorted(arch_refused) or 'none'}"
+              + (f" -- SUPERVISING {sorted(freed)}" if freed else ""))
     print(f"[INFO] visual_evidence weight {args.evidence_weight:g}"
           + (" (masked)" if args.evidence_weight <= 0 else
              " -- supervised only where the screen kept the prose"))
@@ -648,7 +661,7 @@ def main() -> int:
             for call_key, call in (rec.get("global") or {}).items():
                 row, why = build_arch_row(case_id, call_key, call,
                                           gt.get("global") or {}, arch_order,
-                                          None, False)
+                                          None, False, arch_refused)
                 if row is None:
                     dropped[f"arch:{why}"] += 1
                     continue
