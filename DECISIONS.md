@@ -1182,3 +1182,16 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   validation cases. The baseline's "with and without" sensitivity check (V4 entry, 2026-12-03) uses the 18.
   (2) D2: the per-tooth module of our system is the hand-made classifier (candidate 1, 'basic+histogram'); the
   network features add nothing clear (step-2 run, 2026-12-03) and candidate 3 (2D slice model) is not pursued now.
+- **Per-tooth classifier AUCs at a clean commit; why 15 test scans have low tooth Dice (2026-12-10).** (1) Job 635409
+  (`results/perception/20261210-1102-dc17caa-tooth-classifier-net`, not dirty) reproduces the step-2 run of
+  2026-12-03 (a74d0f8-dirty) exactly (all 80 AUC rows identical; 'basic+histogram' predictions bit-identical to the
+  2026-11-17 reference). Development folds, 'basic+histogram' vs tooth position only: root canal filling 0.981 vs
+  0.713, crown/bridge/implant 0.895 vs 0.629, filling 0.869 vs 0.711, root-tip lesion 0.859 vs 0.598, caries 0.785
+  vs 0.632. These replace the dirty run for the paper. (2) Job 635414 (`results/seg/20261210-1103-3c534ec-seg-
+  numbering-test-lowdice`, `partialref.baseline.seg_numbering`): the 15 test scans with mean tooth Dice < 0.8 have
+  209 reference teeth: 157 correct, 19 renumbered (mostly by one position: P067 6, P104 3, P012 3), 24 predicted as
+  crown (label 9) where the reference says tooth (S0007 11, P014 6, P024 4), 27 not found (P350 11 = the whole
+  upper arch, S0040 7, P024 6); F056 (0.079) has all 3 reference teeth found and correctly numbered, its low Dice
+  is 4 predicted teeth where the reference labels crown. Wrong numbering is a minor cause; crown-vs-tooth labelling
+  and missed teeth dominate. Both systems use the same masks, so this is a shared limitation, stated in the paper,
+  not part of the comparison.
