@@ -47,11 +47,15 @@ from __future__ import annotations
 import argparse
 import collections
 import json
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "code"))
+# partial-refs: VQA_SFT_ROOT = the folder the rows' relative image paths are resolved against (as in
+# build_sft_targets.py); unset = ROOT, as submitted.
+DATA_ROOT = Path(os.environ.get("VQA_SFT_ROOT") or ROOT).resolve()
 
 import sft_prompt as SP                   # noqa: E402
 
@@ -115,7 +119,7 @@ class ToothCallCollator:
 
     def __init__(self, processor, evidence_weight: float = 0.04,
                  max_length: int = 8192, content_format: str | None = None,
-                 root: Path = ROOT):
+                 root: Path = DATA_ROOT):
         self.proc = processor
         self.tok = processor.tokenizer
         self.evidence_weight = evidence_weight
