@@ -1,0 +1,23 @@
+# Test and centre-A cases that ARE in V2V2R's 40 validation cases (its rules, silences and statistics were chosen
+# on those; audit V4). Source: V2V2R's project backup, dataset/validate/images (40 cases; the list its training
+# guard checks, "no validate case in the pool (40 checked)"). Replaces v2v2r_possible_validation.txt (29 cases,
+# inferred from merge_meta; 18 of them confirmed here, the other 11 were V2V2R's held-out 24, not validation).
+# The other 22 of the 40 are development cases of split v1. DECISIONS 2026-12-10.
+A008
+A018
+A019
+A022
+A034
+A037
+A041
+A078
+A092
+A097
+F003
+F036
+P014
+P123
+P397
+P452
+S0017
+S0027

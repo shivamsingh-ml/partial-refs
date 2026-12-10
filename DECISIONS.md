@@ -1175,3 +1175,10 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   reused teacher prose (370 cases) was written and screened against images rendered from V2V2R's original
   segmentation; our images come from our retrained segmentation, so prose and image can differ in detail for the
   same tooth. A new teacher run on our images (GPU) is the alternative, not chosen.
+- **V2V2R's real validation list replaces the inferred one; D2 decided (Shivam, 2026-12-10).** (1) V2V2R's 40
+  validation cases, read from its backup (dataset/validate/images, the list its training guard checks): 22
+  development, 8 test, 10 centre A. The 18 test/centre-A cases are in `configs/splits/v1/v2v2r_validation.txt`;
+  all 18 were in the inferred `v2v2r_possible_validation.txt` (29), whose other 11 were V2V2R's held-out 24, not
+  validation cases. The baseline's "with and without" sensitivity check (V4 entry, 2026-12-03) uses the 18.
+  (2) D2: the per-tooth module of our system is the hand-made classifier (candidate 1, 'basic+histogram'); the
+  network features add nothing clear (step-2 run, 2026-12-03) and candidate 3 (2D slice model) is not pursued now.
