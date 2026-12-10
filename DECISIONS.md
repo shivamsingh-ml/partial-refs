@@ -1195,3 +1195,11 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   is 4 predicted teeth where the reference labels crown. Wrong numbering is a minor cause; crown-vs-tooth labelling
   and missed teeth dominate. Both systems use the same masks, so this is a shared limitation, stated in the paper,
   not part of the comparison.
+- **Step-4 design decided (Shivam, 2026-12-10; `reports/STEP4_DESIGN.md`).** Our system = baseline + (A) per-tooth
+  classifier probabilities as one extra prompt line, (B) "not mentioned" trained as unknown unless a reader who
+  writes about that finding type read the case, (C) thresholds instead of silence rules. D4.1 = (b): the report
+  model's "yes" for the five per-tooth types is kept only when the classifier probability passes a threshold.
+  D4.2 = (a): one development fold (84 cases) is held back from training to choose the thresholds; our model trains
+  on 336 cases, the baseline on 420 (a difference that favours the baseline). D4.3: classifier probabilities for
+  development teeth are out of fold; test/centre A get a classifier trained on all development cases. D4.4 = (b):
+  one ablation, B + C without A, to isolate the per-tooth module. GPU estimate for steps 4 + 5: ~26 A100-hours.
