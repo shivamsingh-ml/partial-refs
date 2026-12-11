@@ -220,6 +220,27 @@ def tooth_row(I: np.ndarray, L: np.ndarray, fdi: int, spacing: np.ndarray, scan_
     }
 
 
+def measure(case_id: str, I: np.ndarray, L: np.ndarray, spacing: np.ndarray, extra: dict | None = None) -> list[dict]:
+    """All teeth of one scan. L in the ToothFairy3 label scheme (teeth mirrored relative to the reports, pulp
+    100 + tooth). extra: more per-scan columns."""
+    scan_max = float(I.max())
+    bone = np.isin(L, BONE)
+    bone_med = float(np.median(I[bone])) if bone.any() else np.nan
+    levels = scan_levels(I[np.isin(L, TEETH + [100 + t for t in TEETH])], scan_max)
+    case = {"case_id": case_id, "error": None, "scan_max": scan_max, "bone_median": bone_med, **levels,
+            "n_saturated": int((I >= 0.99 * scan_max).sum()),
+            "crown_label_vox": int((L == 9).sum()), "bridge_label_vox": int((L == 8).sum()), **(extra or {})}
+    merged = np.where((L >= 111) & (L <= 148), L - 100, L)                # tooth + its pulp
+    objs = ndimage.find_objects(np.where(np.isin(merged, TEETH), merged, 0))
+    rows = []
+    for fdi in TEETH:
+        if fdi - 1 < len(objs) and objs[fdi - 1] is not None:
+            r = tooth_row(I, L, fdi, spacing, scan_max, bone_med, objs[fdi - 1], levels)
+            if r is not None:
+                rows.append({**case, **r})
+    return rows
+
+
 def case_rows(case_id: str, tf3_dir: str, fixes: dict | None = None) -> list[dict]:
     """fixes: label fix table (`partialref.baseline.label_fixes`); its scope "module" ops are applied to this scan's
     labels (tooth and pulp numbers, jaw labels) before any measurement. None = labels as stored."""
@@ -233,22 +254,61 @@ def case_rows(case_id: str, tf3_dir: str, fixes: dict | None = None) -> list[dic
         if I.shape != L.shape:
             return [{"case_id": case_id, "error": "shape_mismatch"}]
         spacing = np.asarray(lab.header.get_zooms()[:3], dtype=float)
-        scan_max = float(I.max())
-        bone = np.isin(L, BONE)
-        bone_med = float(np.median(I[bone])) if bone.any() else np.nan
-        levels = scan_levels(I[np.isin(L, TEETH + [100 + t for t in TEETH])], scan_max)
-        case = {"case_id": case_id, "error": None, "scan_max": scan_max, "bone_median": bone_med, **levels,
-                "n_saturated": int((I >= 0.99 * scan_max).sum()),
-                "crown_label_vox": int((L == 9).sum()), "bridge_label_vox": int((L == 8).sum())}
-        merged = np.where((L >= 111) & (L <= 148), L - 100, L)                # tooth + its pulp
-        objs = ndimage.find_objects(np.where(np.isin(merged, TEETH), merged, 0))
-        rows = []
-        for fdi in TEETH:
-            if fdi - 1 < len(objs) and objs[fdi - 1] is not None:
-                r = tooth_row(I, L, fdi, spacing, scan_max, bone_med, objs[fdi - 1], levels)
-                if r is not None:
-                    rows.append({**case, **r})
-        return rows
+        return measure(case_id, I, L, spacing)
+    except Exception as e:                                                   # noqa: BLE001
+        return [{"case_id": case_id, "error": f"{type(e).__name__}: {e}"[:200],
+                 "trace": traceback.format_exc()[-400:]}]
+
+
+PRED_PULP = 50                # V2V2R label scheme: one pulp label for all teeth (partialref.baseline.v2v2r_masks)
+PULP_MAX_MM = 2.0             # a pulp voxel farther than this from every tooth is left out
+
+
+def pred_labels(P: np.ndarray, spacing: np.ndarray) -> tuple[np.ndarray, dict]:
+    """Segmentation output (V2V2R label scheme, teeth numbered as in the reports, pulp = 50) -> the label scheme
+    `measure` expects: each tooth gets mirror(number), so tooth_row's fdi_report is the segmentation's own number,
+    and each pulp voxel becomes 100 + the label of the nearest tooth voxel (pulp lies inside its tooth). Jaw,
+    crown, bridge and implant labels (1-10) are the same in both schemes and kept."""
+    lut = np.arange(max(int(P.max()), 50) + 1, dtype=np.int16)
+    for f in TEETH:
+        lut[f] = mirror(f)
+    L = lut[P]
+    pulp = P == PRED_PULP
+    L[pulp] = 0
+    info = {"pulp_vox": int(pulp.sum()), "pulp_unassigned": 0}
+    teeth = np.isin(P, TEETH)
+    if info["pulp_vox"] and teeth.any():
+        idx = np.argwhere(pulp | teeth)
+        pad = int(np.ceil(PULP_MAX_MM / spacing.min())) + 1
+        sl = tuple(slice(max(a - pad, 0), b + pad + 1) for a, b in zip(idx.min(0), idx.max(0)))
+        t, p, Ls = teeth[sl], pulp[sl], L[sl]
+        dist, near = ndimage.distance_transform_edt(~t, sampling=spacing, return_indices=True)
+        nl = Ls[tuple(near[:, p])]
+        ok = dist[p] <= PULP_MAX_MM
+        sub = np.zeros(int(p.sum()), dtype=np.int16)
+        sub[ok] = 100 + nl[ok]
+        Ls[p] = sub                                       # Ls is a view: writes into L
+        info["pulp_unassigned"] = int((~ok).sum())
+    elif info["pulp_vox"]:
+        info["pulp_unassigned"] = info["pulp_vox"]
+    return L, info
+
+
+def case_rows_pred(case_id: str, mask_dir: str, tf4_dir: str) -> list[dict]:
+    """One scan measured on the segmentation's outlines (<mask_dir>/<case>.nii.gz, on the TF4 volume's grid) and
+    the TF4 volume (<tf4_dir>/<case>/cbct/volume.nii.gz)."""
+    try:
+        img = nib.load(str(Path(tf4_dir) / case_id / "cbct" / "volume.nii.gz"))
+        lab = nib.load(str(Path(mask_dir) / f"{case_id}.nii.gz"))
+        if img.shape[:3] != lab.shape[:3]:
+            return [{"case_id": case_id, "error": "shape_mismatch"}]
+        if not np.allclose(img.affine, lab.affine, atol=1e-3):
+            return [{"case_id": case_id, "error": "affine_mismatch"}]
+        I = np.asarray(img.dataobj, dtype=np.float32)
+        P = np.asarray(lab.dataobj).astype(np.int16)
+        spacing = np.asarray(lab.header.get_zooms()[:3], dtype=float)
+        L, info = pred_labels(P, spacing)
+        return measure(case_id, I, L, spacing, extra=info)
     except Exception as e:                                                   # noqa: BLE001
         return [{"case_id": case_id, "error": f"{type(e).__name__}: {e}"[:200],
                  "trace": traceback.format_exc()[-400:]}]
@@ -257,26 +317,44 @@ def case_rows(case_id: str, tf3_dir: str, fixes: dict | None = None) -> list[dic
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--splits", required=True, type=Path)
-    ap.add_argument("--tf3-dir", required=True, type=Path)
+    ap.add_argument("--tf3-dir", type=Path, help="reference outlines (ToothFairy3); development scans only")
+    ap.add_argument("--masks", type=Path, help="instead of --tf3-dir: segmentation outlines, <case>.nii.gz (step 4.1); "
+                    "all scans of the split (development, test, centre A), nothing excluded, no label fixes, no "
+                    "reports read")
+    ap.add_argument("--tf4-dir", type=Path, help="with --masks: ToothFairy4 volumes, <case>/cbct/volume.nii.gz")
     ap.add_argument("--role", default="dev", choices=["dev"], help="step 1 never touches the locked test set")
     ap.add_argument("--exclude", default="S0015,P116,P117,P260,P261")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--cases", default="", help="comma-separated scans to keep (after the role/exclusion filter)")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--results-dir", default=Path("results"), type=Path)
     ap.add_argument("--tag", default="tooth-features")
     ap.add_argument("--fixes", type=Path, help="label fix table (configs/seg/label_fixes_v1.json): its module-scope "
                     "corrections are applied before measuring; its excluded scans are left out")
     a = ap.parse_args(argv)
+    if (a.tf3_dir is None) == (a.masks is None) or (a.masks is not None and (a.tf4_dir is None or a.fixes)):
+        ap.error("give --tf3-dir, or --masks with --tf4-dir (and no --fixes)")
     fixes = load_fixes(a.fixes) if a.fixes else None
     sp = pd.read_csv(a.splits)
-    excl = set(a.exclude.split(",")) | (set(fixes.get("exclude", {})) if fixes else set())
-    cases = sorted(sp.loc[(sp["role"] == a.role) & ~sp["case_id"].isin(excl), "case_id"])
+    if a.masks is not None:
+        excl = set()
+        cases = sorted(sp["case_id"])
+    else:
+        excl = set(a.exclude.split(",")) | (set(fixes.get("exclude", {})) if fixes else set())
+        cases = sorted(sp.loc[(sp["role"] == a.role) & ~sp["case_id"].isin(excl), "case_id"])
     if fixes is not None and set(fixes["fixes"]) - set(cases):
         raise SystemExit(f"fixes for scans outside this run: {sorted(set(fixes['fixes']) - set(cases))}")
+    if a.cases:
+        keep = set(a.cases.split(","))
+        cases = [c for c in cases if c in keep]
     if a.limit:
         cases = cases[: a.limit]
     with ProcessPoolExecutor(a.workers) as ex:
-        rows = [r for rs in ex.map(case_rows, cases, [str(a.tf3_dir)] * len(cases), [fixes] * len(cases)) for r in rs]
+        if a.masks is not None:
+            rows = [r for rs in ex.map(case_rows_pred, cases, [str(a.masks)] * len(cases), [str(a.tf4_dir)] * len(cases))
+                    for r in rs]
+        else:
+            rows = [r for rs in ex.map(case_rows, cases, [str(a.tf3_dir)] * len(cases), [fixes] * len(cases)) for r in rs]
     df = pd.DataFrame(rows)
     run_id = make_run_id(a.tag + (f"-limit{a.limit}" if a.limit else ""))
     out = a.results_dir / "perception" / run_id
@@ -289,7 +367,12 @@ def main(argv: list[str] | None = None) -> int:
             "share_truncated": float(teeth["truncated"].mean()) if len(teeth) else None,
             "share_scans_without_saturation": float((teeth.drop_duplicates("case_id")["n_saturated"] < 100).mean()) if len(teeth) else None}
     (out / "summary.json").write_text(json.dumps(summ, indent=2))
+    if a.masks is not None:
+        summ["pulp_unassigned_share"] = float(teeth.drop_duplicates("case_id")["pulp_unassigned"].sum()
+                                              / max(teeth.drop_duplicates("case_id")["pulp_vox"].sum(), 1)) if len(teeth) else None
+        (out / "summary.json").write_text(json.dumps(summ, indent=2))
     write_provenance(out, extra={**summ, "splits": str(a.splits), "tf3_dir": str(a.tf3_dir), "role": a.role,
+                                 "masks": str(a.masks) if a.masks else None, "tf4_dir": str(a.tf4_dir) if a.tf4_dir else None,
                                  "excluded": sorted(excl), "fixes": str(a.fixes) if a.fixes else None,
                                  "fixed_cases": sorted(fixes["fixes"]) if fixes else []})
     print(json.dumps(summ, indent=2))

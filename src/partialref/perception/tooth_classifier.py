@@ -142,6 +142,46 @@ def evaluate(df: pd.DataFrame, folds: dict[str, int], seed: int = 0, features: l
     return pd.DataFrame(rows)
 
 
+def _with_reference(df: pd.DataFrame, folds: dict[str, int]) -> pd.DataFrame:
+    return df.assign(fold=df["case_id"].map(folds), pos_in_quadrant=df["fdi_report"] % 10,
+                     upper=(df["fdi_report"] // 10).isin([1, 2]).astype(int),
+                     # centre A was never trained on: NaN here; score_all averages its prediction over the three
+                     # training centres' codes instead of letting sklearn route NaN to the larger child per split
+                     centre_code=df["case_id"].str[0].map({"F": 0, "P": 1, "S": 2}))
+
+
+def score_all(train: pd.DataFrame, teeth: pd.DataFrame, folds: dict[str, int], features: list[str],
+              seed: int = 0) -> pd.DataFrame:
+    """Step 4.1: a probability for EVERY tooth, per finding type, from models that never saw that tooth's case.
+    train: labelled development teeth (TYPES columns 1/0/NaN; the same teeth `evaluate` uses). teeth: all teeth to
+    score (any role). A development tooth (its case has a fold) is scored by the model trained on the other folds,
+    labelled or not; any other tooth (test, centre A) by one model trained on all development folds. Same model and
+    settings as `evaluate`, so on labelled development teeth the scores equal evaluate's out-of-fold predictions.
+    Returns case_id, fdi_report, finding_type, p, source ('fold<k>' or 'all_dev')."""
+    tr_all = _with_reference(train, folds)
+    te_all = _with_reference(teeth, folds)
+    cols = features + REFERENCE
+    out = []
+    for t in TYPES:
+        d = tr_all[tr_all[t].notna() & tr_all["fold"].notna()]
+        if d[t].nunique() < 2:
+            continue
+        groups = [(f"fold{int(k)}", d[d["fold"] != k], te_all[te_all["fold"] == k]) for k in sorted(d["fold"].unique())]
+        groups.append(("all_dev", d, te_all[te_all["fold"].isna()]))
+        for name, tr, te in groups:
+            if len(te) == 0 or tr[t].nunique() < 2:
+                continue
+            m = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, random_state=seed)
+            m.fit(tr[cols], tr[t])
+            p = m.predict_proba(te[cols])[:, 1]
+            unseen = te["centre_code"].isna().to_numpy()
+            if unseen.any():                                # centre A: mean over the training centres' codes
+                p[unseen] = np.mean([m.predict_proba(te.loc[unseen, cols].assign(centre_code=c))[:, 1]
+                                     for c in (0, 1, 2)], axis=0)
+            out.append(te[["case_id", "fdi_report"]].assign(finding_type=t, p=p, source=name))
+    return pd.concat(out, ignore_index=True)
+
+
 CONF = ["net_mean_p", "net_frac_p_lt_0.5", "net_mean_entropy", "net_exp_vol_mm3", "net_argmax_vol_mm3"]
 
 
@@ -283,18 +323,25 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--net-side", type=Path, default=None, help="S9 pass folder with <case>.side.csv (step 2)")
     ap.add_argument("--results-dir", default=Path("results"), type=Path)
     ap.add_argument("--tag", default="tooth-classifier")
+    ap.add_argument("--score-all", action="store_true",
+                    help="step 4.1: also write scores.parquet, a 'basic+histogram' probability for every tooth in "
+                         "--features (development teeth out of fold; test and centre A teeth from a model trained on "
+                         "all development folds). Labels are built for development teeth only")
     a = ap.parse_args(argv)
     feats = pd.read_parquet(a.features / "tooth_features.parquet")
     feats = feats[feats["error"].isna() & feats["fdi_mask"].notna()].copy()
     feats["fdi_report"] = feats["fdi_report"].astype(int)
+    feats_all = feats.copy()                                              # every tooth, for --score-all
     sp = pd.read_csv(a.splits)
     dev = sp[sp["role"] == "dev"]
     feats = feats[feats["case_id"].isin(set(dev["case_id"]))]            # never the locked test set
     reps, bad = select_reports(a.manifest, a.parse_run, "en", "PFS", EXCLUDE)
+    reps = reps[reps["case_id"].isin(set(dev["case_id"]))]                # reports of development cases only
     bad_cases = {c for c, _ in bad}
     reps = reps[~reps["case_id"].isin(bad_cases)][["case_id", "report_id", "report_x"]]
     feats = feats[~feats["case_id"].isin(bad_cases | set(EXCLUDE)) & ~feats["truncated"].astype(bool)]
     inst = pd.read_parquet(a.parse_run / "instances_en.parquet")
+    inst = inst[inst["case_id"].isin(set(dev["case_id"]))]
     silent = silent_authors(pd.read_csv(a.readers / "profiles.csv"), a.min_n)
     labels = tooth_labels(feats, reps, inst, silent)
     df = feats.merge(labels, on=["case_id", "fdi_report"])
@@ -323,14 +370,35 @@ def main(argv: list[str] | None = None) -> int:
                                  for n, f in (("basic+histogram+net", hist + net),
                                               ("basic+histogram+net+conf", hist + net + conf))], ignore_index=True)
         print(json.dumps({"net_side": side_info}), flush=True)
+    scores, score_info = None, None
+    if a.score_all:
+        hist = feature_columns(df)
+        scores = score_all(df, feats_all, folds, hist)
+        role = dict(zip(sp["case_id"], sp["role"]))
+        # on labelled development teeth the scores must equal evaluate's out-of-fold predictions
+        k = ["case_id", "fdi_report", "finding_type"]
+        ref = pd.concat(preds, ignore_index=True)
+        ref = ref[ref["feature_set"] == "basic+histogram"][k + ["p"]]
+        chk = ref.merge(scores[k + ["p"]], on=k, how="left", suffixes=("_eval", "_score"))
+        if chk["p_score"].isna().any() or not np.array_equal(chk["p_eval"].to_numpy(), chk["p_score"].to_numpy()):
+            raise SystemExit("score_all does not reproduce evaluate's out-of-fold predictions")
+        n_teeth = feats_all.groupby(feats_all["case_id"].map(role)).size().to_dict()
+        n_scored = scores.drop_duplicates(["case_id", "fdi_report"]).groupby(
+            scores.drop_duplicates(["case_id", "fdi_report"])["case_id"].map(role)).size().to_dict()
+        score_info = {"teeth_in_features_by_role": n_teeth, "teeth_scored_by_role": n_scored,
+                      "labelled_dev_scores_equal_evaluate": len(chk), "sources": scores["source"].value_counts().to_dict()}
+        print(json.dumps({"score_all": score_info}), flush=True)
     run_id = make_run_id(a.tag)
     out = a.results_dir / "perception" / run_id
     out.mkdir(parents=True, exist_ok=False)
+    if scores is not None:
+        scores.to_parquet(out / "scores.parquet", index=False)
     res.to_csv(out / "auc_by_type.csv", index=False)
     pd.concat(preds, ignore_index=True).to_parquet(out / "predictions.parquet", index=False)
     labels.to_parquet(out / "tooth_labels.parquet", index=False)
     summ = {"run_id": run_id, "n_teeth": len(df), "n_cases": int(df["case_id"].nunique()), "silent_cells_used": len(silent),
             "embedding_match": match_info if a.embeddings is not None else None, "net_side_match": side_info,
+            "score_all": score_info,
             "note": "rows without auc_reference: compare with 'reference (linear)' and the '(same teeth)' rows"}
     (out / "summary.json").write_text(json.dumps(summ, indent=2))
     write_provenance(out, extra={**summ, "features": str(a.features), "readers": str(a.readers), "splits": str(a.splits),
