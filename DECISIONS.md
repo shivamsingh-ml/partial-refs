@@ -1217,3 +1217,21 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   the adapter changes: 22, 19 and 3. The served model carries the training; the 5-point gap is AWQ's quantised MLP
   plus schema-constrained decoding, as in V2V2R's own deployment, and our system is deployed the same way, so it is
   shared by both systems. Baseline ready for step 5.
+- **Step 4.1: per-tooth classifier on the segmentation outlines (2026-12-11).** Job 636329 (0cf78b2): features
+  measured on our retrained segmentation's masks (`data/seg_eval/ours-a7036317a084-all-side`, pulp label 50 given to
+  the nearest tooth within 2 mm) for all split scans (`results/perception/20261211-1556-0cf78b2-tooth-features-seg`),
+  classifier 'basic+histogram' retrained on them (`results/perception/20261211-1557-0cf78b2-tooth-classifier-seg`).
+  The refactor of tooth_features.py left the reference-outline features bit-identical (5 scans, F/P/S, 2 with label
+  fixes). Development AUCs, segmentation vs reference outlines (nearly the same teeth, 5,281 vs 5,284): root canal
+  filling 0.978 vs 0.981, crown/bridge/implant 0.892 vs 0.895, filling 0.877 vs 0.869, root-tip lesion 0.852 vs 0.859,
+  caries 0.772 vs 0.785; these are the development numbers for the paper (in-sample outlines: the segmentation was
+  trained on the development scans, so optimistic; stated). 8,248 / 8,278 reference teeth match the segmentation's
+  numbers. `scores.parquet`: a probability per tooth and type for 8,557 development teeth (out of fold; equal to the
+  classifier's out-of-fold predictions on all 26,396 labelled cells), 2,223 test and 2,137 centre-A teeth (model on
+  all development folds; centre A averaged over the F/P/S centre codes). 21 scans have no tooth (17 development, 3
+  test, 1 centre A; 16 of the 17 development ones have none in the reference either, F043 has 4): no tooth lines.
+  Pulp voxels not given to a tooth: 0.08% development, 0.04% test, 43% centre A -- the segmentation labels large
+  regions as pulp outside teeth on centre A's scanner (0.16 mm voxels; e.g. A039, tooth 36 missing): a segmentation
+  limitation on centre A, shared by both systems. Mean scores: test as development (e.g. fillings 0.048 vs 0.047),
+  centre A higher (fillings 0.136, root canal fillings 0.133, crowns 0.184 vs 0.05-0.07): population or scanner
+  shift, not separable without labels; step 5 will show.
