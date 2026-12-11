@@ -57,7 +57,7 @@ PY
 # 2. segmentation-outline features
 TAG=tooth-features-seg$([ "$MODE" = check ] && echo -check || true)
 FEAT=results/perception/$("$PY" -m partialref.perception.tooth_features --splits "$SPLITS" --masks "$MASKS" \
-   --tf4-dir "$TF4" --workers 8 "${SEL[@]}" --tag "$TAG" | tee /dev/stderr | run_id)
+   --tf4-dir "$TF4" --workers 8 "${SEL[@]}" --tag "$TAG" | tee >(cat >&2) | run_id)
 echo "features: $FEAT"
 
 # 3. sanity: segmentation vs reference outlines, development teeth found in both
@@ -92,7 +92,7 @@ export OMP_NUM_THREADS=8
 CLF=results/perception/$("$PY" -m partialref.perception.tooth_classifier --features "$FEAT" \
    --parse-run results/extract/20261110-2029-f4df9e5-parse-qwen3-32b-v32-n0-615806 \
    --manifest results/manifest/20261107-1830-c2aa718-manifest --readers results/propensity/20261111-2146-73f16cd-readers-dev \
-   --splits "$SPLITS" --score-all --tag tooth-classifier-seg | tee /dev/stderr | run_id)
+   --splits "$SPLITS" --score-all --tag tooth-classifier-seg | tee >(cat >&2) | run_id)
 echo "classifier: $CLF"
 "$PY" - "$REF_CLF" "$CLF" <<'PY'
 import sys, pandas as pd
