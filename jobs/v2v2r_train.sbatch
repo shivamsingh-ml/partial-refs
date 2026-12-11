@@ -16,20 +16,27 @@
 # centre A; the run stops if any is in the rows) and --seed-init (reproducible LoRA initialisation).
 #   MODE=check sbatch --time=00:40:00 jobs/v2v2r_train.sbatch    # 32 rows, 1 epoch, 2 eval cases: does it run?
 #   MODE=full  sbatch jobs/v2v2r_train.sbatch                    # the baseline (~10 A100-hours)
+# Step 4.4 (our system and its ablation, DECISIONS 2026-12-11): same settings, other rows; the threshold fold is
+# added to the forbid list so the run stops if any of its cases is in the rows:
+#   ROWS_FILE=data/system_rows/ours-a7036317a084-fold0out/sft_targets.jsonl TAG=system \
+#     FORBID_EXTRA=data/system_rows/ours-a7036317a084-fold0out/threshold_cases.txt MODE=check sbatch ...
+#   (TAG=system-ablation with sft_targets_B.jsonl: B + C without A)
 # Adapter + train_meta.json under data/ (gitignored); log lines and train_meta.json copied to results/baseline/.
 set -euo pipefail
 PROJECT_DIR=/msc/home/ssingh54/partial-refs; cd "$PROJECT_DIR"
 MODE=${MODE:?MODE=check|full}
-ROWS_DIR=$PROJECT_DIR/data/v2v2r_rows/ours-a7036317a084
+ROWS_FILE=${ROWS_FILE:-$PROJECT_DIR/data/v2v2r_rows/ours-a7036317a084/sft_targets.jsonl}
+case "$ROWS_FILE" in /*) ;; *) ROWS_FILE=$PROJECT_DIR/$ROWS_FILE ;; esac
+TAG=${TAG:-v2v2r}
 Q=$PROJECT_DIR/data/v2v2r_questions/ours-a7036317a084          # image root of the rows (<case>/images/...)
 MODEL=$PROJECT_DIR/models/Qwen3.5-9B
 PY=$HOME/miniconda3/envs/pr_train/bin/python
 SHA=$(git rev-parse --short HEAD)$([ -n "$(git status --porcelain -- src jobs external)" ] && echo "-dirty" || true)
-RUN=$(date +%Y%m%d-%H%M)-${SHA}-v2v2r-train-${MODE}-${SLURM_JOB_ID:-none}
-OUT=$PROJECT_DIR/data/v2v2r_baseline/$RUN
-RES=$PROJECT_DIR/results/baseline/$RUN
+RUN=$(date +%Y%m%d-%H%M)-${SHA}-${TAG}-train-${MODE}-${SLURM_JOB_ID:-none}
+OUT=$PROJECT_DIR/data/$([ "$TAG" = v2v2r ] && echo v2v2r_baseline || echo system_train)/$RUN
+RES=$PROJECT_DIR/results/$([ "$TAG" = v2v2r ] && echo baseline || echo system)/$RUN
 mkdir -p "$OUT" "$RES"
-echo "node=$(hostname) job=${SLURM_JOB_ID:-none} mode=$MODE sha=$SHA start=$(date -Is) out=$OUT"
+echo "node=$(hostname) job=${SLURM_JOB_ID:-none} mode=$MODE tag=$TAG sha=$SHA start=$(date -Is) out=$OUT rows=$ROWS_FILE"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 "$PY" -c "import torch,transformers,peft;print('torch',torch.__version__,'transformers',transformers.__version__,'peft',peft.__version__)"
 
@@ -40,8 +47,12 @@ ids = sorted(r["case_id"] for r in csv.DictReader(open("configs/splits/v1/splits
 open(sys.argv[1], "w").write("\n".join(ids) + "\n")
 print(f"forbid list: {len(ids)} cases")
 PY
+if [ -n "${FORBID_EXTRA:-}" ]; then
+  cat "$FORBID_EXTRA" >> "$RES/forbid_cases.txt"
+  echo "forbid list + $(grep -c . "$FORBID_EXTRA") cases from $FORBID_EXTRA"
+fi
 
-ARGS=(--arm vision+language --rows "$ROWS_DIR/sft_targets.jsonl" --model "$MODEL" --evidence-weight 0.04
+ARGS=(--arm vision+language --rows "$ROWS_FILE" --model "$MODEL" --evidence-weight 0.04
       --workers 6 --forbid-cases "$RES/forbid_cases.txt" --seed-init --out "$OUT")
 if [ "$MODE" = check ]; then ARGS+=(--limit 32 --epochs 1 --eval-cases 2); else ARGS+=(--epochs 2 --eval-cases 30); fi
 
