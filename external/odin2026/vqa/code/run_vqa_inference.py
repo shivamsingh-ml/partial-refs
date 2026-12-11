@@ -775,7 +775,7 @@ the outline, capping or filling it, and is still a finding for tooth {fdi}
 and the neighbouring teeth, opposing arch and surrounding bone, which ARE
 worth reading as context for brightness, bone level and eruption, never
 carry a finding that belongs to tooth {fdi}.
-{tooth_reading}
+{tooth_reading}{tooth_scores}
 {guidance}OUTPUT SCHEMA (return a JSON object with exactly these keys)
 ─────────────────────────────────────────────────────────────
 {output_schema}
@@ -827,6 +827,7 @@ def build_user_blocks(images: Dict[str, str], captions: Dict[str, str],
         "images_intro": build_images_intro(present_names),
         "fdi_tags": build_fdi_tag_block(present_names),
         "tooth_reading": "",
+        "tooth_scores": "",
     }
     if extra_fmt:
         fmt_kwargs.update(extra_fmt)
@@ -850,6 +851,8 @@ def build_call_prompt(call_data: dict, user_template: str,
     Returns (None, None) if none of the call's images exist on disk.
     """
     q_data = call_data.get("questions", {})
+    if call_data.get("tooth_scores"):          # partial-refs step 4, change A; absent = submitted prompt
+        extra_fmt = {**(extra_fmt or {}), "tooth_scores": render_tooth_scores(call_data["tooth_scores"])}
 
     user_blocks = build_user_blocks(call_data.get("images", {}),
                                     call_data.get("captions", {}),
@@ -1488,6 +1491,48 @@ def resolve_record_paths(record: Dict, base_dir: Optional[str]) -> Dict:
     return record
 
 
+# partial-refs, step 4 change A (reports/STEP4_DESIGN.md): a per-tooth classifier's probabilities as one extra block
+# in the tooth prompt. A tooth call entry with a "tooth_scores" dict ({finding type: probability}) gets the block;
+# one without it renders exactly the submitted prompt. Training rows carry the dict in row["call"] (added by
+# partialref.system.tooth_score_rows); at inference VQA_TOOTH_SCORES=<json {case_id: {fdi: {type: p}}}> attaches it
+# when qa_pairs.jsonl is loaded. Unset = submitted.
+TOOTH_SCORES_FILE = os.environ.get("VQA_TOOTH_SCORES", "").strip()
+TOOTH_SCORE_NAMES = {           # parser finding type -> words in the prompt, in this order
+    "ConservativeRestoration": "filling",
+    "ProstheticDevice": "crown, bridge or implant",
+    "EndodonticTreatment": "root canal filling",
+    "PeriapicalLesion": "periapical lesion",
+    "Caries": "caries",
+}
+
+
+def render_tooth_scores(scores: dict) -> str:
+    """The prompt block for one tooth (follows the tooth-reading block, precedes the definitions)."""
+    missing = set(TOOTH_SCORE_NAMES) - set(scores)
+    if missing:
+        raise ValueError(f"tooth_scores without {sorted(missing)}")
+    line = " · ".join(f"{name} {float(scores[t]):.2f}" for t, name in TOOTH_SCORE_NAMES.items())
+    return ("\nPER-TOOTH CLASSIFIER\n"
+            "────────────────────\n"
+            "An automatic classifier measured the CBCT voxels inside the outline of this tooth. Its estimated\n"
+            "probability that a dental report would mention each finding on this tooth:\n"
+            f"  {line}\n"
+            "A second opinion, not a finding: answer from the images, and let these numbers weigh in where the\n"
+            "images are unclear.\n")
+
+
+def attach_tooth_scores(record: Dict, table: Dict) -> int:
+    """Put table[case_id][fdi] on each tooth call entry of the record; returns how many teeth got scores."""
+    per_case = table.get(record.get("case_id"), {})
+    n = 0
+    for key, call in (record.get("dental_elements") or {}).items():
+        fdi = key.removeprefix("tooth_")
+        if fdi in per_case and isinstance(call, dict):
+            call["tooth_scores"] = per_case[fdi]
+            n += 1
+    return n
+
+
 def load_vqa_records(vqa_jsonl: str, base_dir: Optional[str] = None) -> List[Dict]:
     """Load vqa records (one per case) from qa_pairs.jsonl.
 
@@ -1502,6 +1547,12 @@ def load_vqa_records(vqa_jsonl: str, base_dir: Optional[str] = None) -> List[Dic
                 record = json.loads(line)
                 record = resolve_record_paths(record, base_dir)
                 records.append(record)
+    if TOOTH_SCORES_FILE:
+        with open(TOOTH_SCORES_FILE) as f:
+            table = json.load(f)
+        for record in records:
+            n = attach_tooth_scores(record, table)
+            print(f"  [{record.get('case_id')}] tooth scores attached to {n} tooth call(s)", file=sys.stderr)
     return records
 
 

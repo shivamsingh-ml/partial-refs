@@ -385,6 +385,9 @@ def format_calls(rows, dedupe=True) -> str:
                "questions": q.get('questions') or '(none)'}
         if is_tooth:
             fmt["fdi"] = fdi
+            # partial-refs step 4 change A: the template has a {tooth_scores} slot ("" = submitted prompt)
+            fmt["tooth_scores"] = (r.render_tooth_scores(blk["tooth_scores"])
+                                   if blk.get("tooth_scores") else "")
         lines += ["", "-" * 78,
                   f"-- {len(imgs) + 2}. USER text, sent AFTER the image(s)",
                   "-" * 78,
