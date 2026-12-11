@@ -146,7 +146,43 @@ EVIDENCE_FIELD = "visual_evidence"
 PROSE_FIELDS = {"findings"}
 
 MASK_REASONS = ("unstated", "null", "gated", "refused", "evidence",
-                "prose", "capped")
+                "prose", "capped", "unread")    # partial-refs: "unread" = step 4 change B
+
+
+
+# partial-refs, step 4 change B (reports/STEP4_DESIGN.md; Shivam 2026-12-11): a field the ground truth says is absent
+# only because no report mentioned it is masked ("unread") when none of the case's report authors writes about that
+# finding type (reader profiles, partialref.propensity.readers; coverage from partialref.system.reader_coverage).
+# Field -> parser finding type. Only absent values are affected (False, [] or 0); a finding that IS reported stays.
+# Used only with --covered-types; without it rows are as submitted.
+UNREAD_TYPES = {
+    "tooth_{fdi}_morphology.with_caries": "Caries",
+    "tooth_{fdi}_morphology.with_fillings": "ConservativeRestoration",
+    "tooth_{fdi}_morphology.with_endo": "EndodonticTreatment",
+    "tooth_{fdi}_morphology.with_full_crown": "ProstheticDevice",
+    "tooth_{fdi}_morphology.with_post_and_core": "ProstheticDevice",
+    "tooth_{fdi}_morphology.is_remnant": "RootResidue",
+    "tooth_{fdi}_endodontic_treatment.periapical_lesion": "PeriapicalLesion",
+    "tooth_{fdi}_bone_quality.present": "PathologicalLesion",
+    **{f"{fact}_{arch}.{field}": ftype
+       for arch in ("mandible", "maxilla")
+       for fact, fields, ftype in (
+           ("implants", ("implants",) + tuple(f"quadrant_{q}_implant_count" for q in
+                                               ((3, 4) if arch == "mandible" else (1, 2))), "DentalImplant"),
+           ("fixed_bridges", ("present", "bridges"), "ProstheticDevice"),
+           ("alveolar_bone_atrophy", ("present",), "JawAtrophy"),
+           ("bone_quality", ("present",), "PathologicalLesion"))
+       for field in fields},
+}
+
+
+def is_unread(key: str, value, covered: set | None) -> bool:
+    """True if `key` (fact template.field) holds an absent value for a finding type no reader of the case writes
+    about. covered=None: change B off."""
+    if covered is None or key not in UNREAD_TYPES:
+        return False
+    absent = value is False or value == [] or (type(value) is int and value == 0)
+    return absent and UNREAD_TYPES[key] not in covered
 
 
 def sha256(path: Path) -> str:
@@ -268,7 +304,7 @@ def facts_in_call(call: dict) -> list:
 
 def build_arch_row(case_id: str, call_key: str, call: dict, gt_global: dict,
                    order: dict, evidence: dict | None, supervise_evidence: bool = False,
-                   arch_refused: set | None = None):
+                   arch_refused: set | None = None, covered: set | None = None):
     """One SFT row for a panoramic / 3D / sinus call, or (None, reason)."""
     # partial-refs: ported from V2V2R commit e6d1216 (2026-08-16), the version that built the
     # released arm-6 rows: --supervise can free a dotted fact_id.field from ARCH_REFUSED.
@@ -315,6 +351,8 @@ def build_arch_row(case_id: str, call_key: str, call: dict, gt_global: dict,
                 why = "null"
             else:
                 why = None
+            if why is None and is_unread(key, value, covered):
+                why = "unread"
             mask[fact_id][field] = why
             if why:
                 reasons[why] += 1
@@ -333,7 +371,7 @@ def build_arch_row(case_id: str, call_key: str, call: dict, gt_global: dict,
 
 def build_row(case_id: str, fdi: int, call: dict, gt_teeth: dict,
               derivation: dict, order: dict, evidence: dict | None,
-              refused: set, supervise_evidence: bool = False):
+              refused: set, supervise_evidence: bool = False, covered: set | None = None):
     """One SFT row, or (None, reason) if the call cannot be used."""
     tooth_key = f"tooth_{fdi}"
     block = gt_teeth.get(tooth_key)
@@ -392,6 +430,8 @@ def build_row(case_id: str, fdi: int, call: dict, gt_teeth: dict,
                 why = "gated"
             else:
                 why = None
+            if why is None and is_unread(f"{fact_tmpl}.{field}", value, covered):
+                why = "unread"
             mask[fact_id][field] = why
             if why:
                 reasons[why] += 1
@@ -545,7 +585,16 @@ def main() -> int:
     # comparable loss mass.
     ap.add_argument("--evidence-weight", type=float, default=0.04,
                     help="loss weight for visual_evidence tokens; 0 = masked")
+    # partial-refs, step 4 change B: see UNREAD_TYPES. Omit = as submitted.
+    ap.add_argument("--covered-types", type=Path, metavar="JSON",
+                    help="{case_id: [finding types some report author of the case writes about]}; absent values "
+                         "of UNREAD_TYPES fields of other types are masked ('unread'). Every case must be listed")
     args = ap.parse_args()
+    covered_types = None
+    if args.covered_types:
+        covered_types = {c: set(v) for c, v in json.loads(args.covered_types.read_text()).items()}
+        print(f"[INFO] change B: reader coverage for {len(covered_types)} case(s); "
+              f"{len(UNREAD_TYPES)} field(s) can be masked as 'unread'")
 
     refused = set(args.refuse) if args.refuse is not None else set(DEFAULT_REFUSED)
     refused -= set(args.supervise)
@@ -632,6 +681,11 @@ def main() -> int:
             continue
         gt = json.loads(gt_path.read_text(encoding="utf-8"))
         n_cases += 1
+        covered = None
+        if covered_types is not None:
+            if case_id not in covered_types:
+                sys.exit(f"[FAIL] --covered-types has no entry for {case_id}")
+            covered = covered_types[case_id]
 
         ev = None
         if args.evidence_from:
@@ -648,7 +702,7 @@ def main() -> int:
             row, why = build_row(case_id, fdi, call, gt.get("teeth") or {},
                                  gt.get("_derivation") or {}, order,
                                  (ev or {}).get(tooth_key) if ev else None,
-                                 refused, args.evidence_weight > 0)
+                                 refused, args.evidence_weight > 0, covered)
             if row is None:
                 dropped[why] += 1
                 continue
@@ -663,7 +717,7 @@ def main() -> int:
             for call_key, call in (rec.get("global") or {}).items():
                 row, why = build_arch_row(case_id, call_key, call,
                                           gt.get("global") or {}, arch_order,
-                                          None, False, arch_refused)
+                                          None, False, arch_refused, covered)
                 if row is None:
                     dropped[f"arch:{why}"] += 1
                     continue
