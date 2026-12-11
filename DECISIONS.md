@@ -1203,3 +1203,17 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   on 336 cases, the baseline on 420 (a difference that favours the baseline). D4.3: classifier probabilities for
   development teeth are out of fold; test/centre A get a classifier trained on all development cases. D4.4 = (b):
   one ablation, B + C without A, to isolate the per-tooth module. GPU estimate for steps 4 + 5: ~26 A100-hours.
+- **Baseline report model trained, merged and checked (2026-12-11).** (1) Training, job 635394 (c122add,
+  `results/baseline/20261210-1048-c122add-v2v2r-train-full-635394`): 6,567 rows / 390 cases, 30 eval cases held out,
+  2 epochs, 9 h 28 min; eval loss 0.224 / 0.208 / 0.204 / 0.202 at epochs 0.5-2 (released arm 6, other eval cases:
+  0.226 / 0.213 / 0.210 / 0.207), train loss 0.2231 (arm 6: 0.2236), peak 22.9 GiB, no dropped rows. (2) Merge into
+  the AWQ checkpoint with the submitted merge_vision_lora.py, job 636291 (5868b6a,
+  `results/baseline/20261211-1506-5868b6a-v2v2r-merge-636291`): 214 tensors, exact (bf16 = AWQ for every merged
+  tensor), median ||dW||/||W|| 1.15e-2 (arm 6: 1.37e-2) -> `models/Qwen3.5-9B-AWQ-v2v2r-baseline`. (3) Serving check,
+  job 636302 (cac46ba, `results/baseline/20261211-1525-cac46ba-v2v2r-merge-check-636302`,
+  `partialref.baseline.merge_check`): 30 rows (22 tooth, 8 arch) of 4 held-out eval cases, greedy; served prompts
+  equal training prompts in length (30/30; vLLM content format 'string', as trained). Supervised fields matching the
+  target: bf16 + adapter 147/163 (90%), merged AWQ served 139/163 (85%), adapter off 128/163 (79%); on the 29 fields
+  the adapter changes: 22, 19 and 3. The served model carries the training; the 5-point gap is AWQ's quantised MLP
+  plus schema-constrained decoding, as in V2V2R's own deployment, and our system is deployed the same way, so it is
+  shared by both systems. Baseline ready for step 5.
