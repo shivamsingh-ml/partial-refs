@@ -111,9 +111,10 @@ def run(answers: Path, labels: pd.DataFrame, scores: pd.DataFrame, models: list[
             alone = prf(y, yes)
             t_best, best, curve = choose(y, yes, p)
             curves[f"{m}|{t}"] = curve
-            # for context only (not change C): the classifier alone, its best F1 over thresholds on the same teeth
-            cl = max((prf(y, p >= c) | {"t": float(c)} for c in np.unique(p)),
-                     key=lambda r: -1 if np.isnan(r["f1"]) else r["f1"])
+            # change C as decided 2026-12-16 (D4.1 a): the classifier alone decides; same selection rule (best F1,
+            # midpoint candidates, ties -> smallest t)
+            t_cl, cl, _ = choose(y, np.ones(len(y), bool), p)
+            cl = {**cl, "t": t_cl}
             out.append({"model": m, "finding_type": t, "n_teeth": len(x), "n_pos": int(y.sum()),
                         "model_yes": int(yes.sum()), "t_chosen": bool(y.sum() > 0 and yes.sum() > 0),
                         "auc_classifier": _auc(y, p),
@@ -143,15 +144,21 @@ def main(argv: list[str] | None = None) -> int:
     res.to_csv(a.out / "thresholds.csv", index=False)
     pd.concat([c.assign(key=k) for k, c in extra["curves"].items()]).to_csv(a.out / "curves.csv", index=False)
     (a.out / "counts.json").write_text(json.dumps(extra["counts"], indent=1))
+    # the classifier-alone thresholds (D4.1 a), the same for every model: {finding type: t}, for step 5
+    cl = res.drop_duplicates("finding_type").set_index("finding_type")["classifier_alone_t"]
+    if not (res.groupby("finding_type")["classifier_alone_t"].nunique() == 1).all():
+        raise SystemExit("classifier-alone thresholds differ between models (they must use the same teeth)")
+    (a.out / "classifier_thresholds.json").write_text(json.dumps({k: float(v) for k, v in cl.items()}, indent=1))
     write_provenance(a.out, extra={"answers": str(a.answers), "labels": str(a.labels), "scores": str(a.scores),
                                    "cases": str(a.cases), "counts": extra["counts"]})
     print(json.dumps(extra["counts"], indent=1))
     print("CAUTION: with_t_* and classifier_alone_* are each the best of many thresholds on these same teeth "
           "(optimistic); their difference to alone_* is not the gain from C (measured at step 5).")
     cols = ["model", "finding_type", "n_teeth", "n_pos", "model_yes", "alone_precision", "alone_recall", "alone_f1",
-            "with_t_precision", "with_t_recall", "with_t_f1", "classifier_alone_f1", "auc_classifier", "t_chosen"]
+            "with_t_precision", "with_t_recall", "with_t_f1", "classifier_alone_precision", "classifier_alone_recall",
+            "classifier_alone_f1", "auc_classifier", "t_chosen"]
     print(res[cols].round(3).to_string(index=False))
-    print(res[["model", "finding_type", "t"]].to_string(index=False))          # t at full precision
+    print(res[["model", "finding_type", "t", "classifier_alone_t"]].to_string(index=False))   # full precision
     return 0
 
 

@@ -6,6 +6,8 @@ V2V2R baseline (job 635394) at the end (step 5, locked test set + centre A, scor
 
 **Decided:** per-tooth module = the hand-made classifier, 'basic+histogram' features (D2, 2026-12-10).
 **Decided (2026-12-10):** D4.1 (b), D4.2 (a), D4.3 out of fold, D4.4 (b) -- the suggestions below.
+**Changed (2026-12-16):** D4.1 -> (a), the classifier decides the five per-tooth findings (fold-0 evidence: the report
+models miss these findings, which (b) cannot repair; DECISIONS 2026-12-16).
 
 The change against the baseline is kept to three parts, so each can be named in the paper. Everything else stays
 V2V2R as trained in the baseline: same base model, LoRA arm, settings, images (our retrained segmentation),

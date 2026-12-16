@@ -1235,3 +1235,16 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   limitation on centre A, shared by both systems. Mean scores: test as development (e.g. fillings 0.048 vs 0.047),
   centre A higher (fillings 0.136, root canal fillings 0.133, crowns 0.184 vs 0.05-0.07): population or scanner
   shift, not separable without labels; step 5 will show.
+- **Step 4.5: fold-0 answers, and D4.1 changed to (a) "classifier decides" (Shivam, 2026-12-16).** Our system and the
+  ablation answered the 84 threshold-fold cases (job 638559, 56dd2d5, seeded sampling, strict calls: 84/84 cases each,
+  no failed call; `results/system/20261215-2121-56dd2d5-system-answers-fold0-638559`). Against the report-derived tooth
+  labels (1,113 labelled teeth per type; `partialref.system.thresholds`, results/system/<thresholds run>), F1 of the
+  model alone / with C as decided (b: classifier filters the model's yes) / the classifier alone: filling 0.38 / 0.41 /
+  0.61 (model recall 0.28), crown/bridge/implant 0.46 / 0.46 / 0.67, root canal filling 0.83 / 0.83 / 0.88, root-tip
+  lesion 0.00 / 0.00 / 0.55 (13 positives), caries 0.32 / 0.46 / 0.43 (8 positives). The report models mostly MISS
+  these findings, which (b) cannot repair; change A barely changes the answers (system vs ablation alone: 0.38 vs 0.38,
+  0.46 vs 0.52, 0.83 vs 0.81). Decision: for the five per-tooth findings the report states a finding when the
+  classifier's probability reaches a per-type threshold chosen on fold 0 (best pooled F1, midpoint candidates, ties to
+  the smaller t); the report model still answers everything else. Caveats, stated: the fold-0 F1 of a selected
+  threshold is optimistic (the gain is measured once at step 5); the labels follow the reader rule the classifier was
+  trained against while the report models were trained on V2V2R's answer key; change A, as built, has little effect.
