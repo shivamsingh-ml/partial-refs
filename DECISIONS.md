@@ -1270,3 +1270,10 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   all 84 fold-0 cases the classifier-decided reports name exactly the classifier's teeth for all five findings
   (420/420 case x finding cells; 3 positives at absent positions removed); switches off = byte-identical summaries
   and reports to the previous code (3 cases). VQA_RENDER_FIVE must be set for postprocess_pred too (the gate).
+- **Step 5 evaluation plan locked (Shivam, 2026-12-16; `reports/EVAL_PLAN.md`).** Before any test or centre-A output
+  exists. Main comparison V3 (V2V2R answers, classifier decides, all sentences) vs V2 (V2V2R, all sentences on);
+  test set primary, centre A separate; unit = every tooth position (case, FDI 11-48); labels from the reference reports
+  with the development reader rule (centre A: every author counts as writing about every type); predictions from the
+  report's template sentences; headline = macro-F1 over the five findings, V3 - V2, 95 % paired case bootstrap (2,000,
+  seed 20261216); secondaries: V4/V1, centre A, per-case F1, corrected precision, crowns against the outlines (test),
+  whole-report parser on V2 and V4, dentist's blinded check of caries and periapical lesions.
