@@ -85,7 +85,7 @@ for development purposes. Fold-0 numbers are not reported as results (only as ho
 |---|---|
 | Inputs for 202 cases (questions/images from our segmentation, as step 1) | CPU |
 | Check run, 3 cases per inference run | ~0.2 h |
-| Baseline + our system on 202 cases, one job | ~5 h (41 s/case/model measured on fold 0) |
+| Baseline + our system on 202 cases, one job | ~3.5 h (28 s/case/model measured on fold 0, job 638559) |
 | Versions V1-V4 (post-processing, report writing), scoring | CPU |
 | Parser on V2 and V4 reports (secondary 5) | ~2-3 h |
 | RadFact judge on 4 versions x 202 reports (secondary 7); BLEU/METEOR on CPU | ~1-3 h |
