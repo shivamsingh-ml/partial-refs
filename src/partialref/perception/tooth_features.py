@@ -27,7 +27,8 @@ the scan's own scale (pulp = 0, dentin = 1). Histogram features per region (deep
 root-tip zone, mid-root band): percentiles 5/25/50/75/95, spread and skew on that scale.
 
 Tooth numbers: ToothFairy3 tooth labels are mirrored left/right relative to the reports (DECISIONS);
-`fdi_report` is the mirrored number. No reports are read here. Development cases only.
+`fdi_report` is the mirrored number. No reports are read here. Development cases, except --role test
+(reference outlines of the test set, for the crowns-against-outlines check after the final run).
 
     python -m partialref.perception.tooth_features --splits configs/splits/v1/splits.csv \\
         --tf3-dir /msc/home/ssingh54/sae_tooth/data/raw/toothfairy3 [--limit N] [--workers 8]
@@ -317,12 +318,14 @@ def case_rows_pred(case_id: str, mask_dir: str, tf4_dir: str) -> list[dict]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--splits", required=True, type=Path)
-    ap.add_argument("--tf3-dir", type=Path, help="reference outlines (ToothFairy3); development scans only")
+    ap.add_argument("--tf3-dir", type=Path, help="reference outlines (ToothFairy3); development scans, or test scans with --role test")
     ap.add_argument("--masks", type=Path, help="instead of --tf3-dir: segmentation outlines, <case>.nii.gz (step 4.1); "
                     "all scans of the split (development, test, centre A), nothing excluded, no label fixes, no "
                     "reports read")
     ap.add_argument("--tf4-dir", type=Path, help="with --masks: ToothFairy4 volumes, <case>/cbct/volume.nii.gz")
-    ap.add_argument("--role", default="dev", choices=["dev"], help="step 1 never touches the locked test set")
+    ap.add_argument("--role", default="dev", choices=["dev", "test"],
+                    help="dev (steps 1-4); test only with --tf3-dir and no --fixes, for the crowns-against-outlines "
+                    "check of reports/EVAL_PLAN.md §4 item 4 (after the final run; nothing is trained on it)")
     ap.add_argument("--exclude", default="S0015,P116,P117,P260,P261")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--cases", default="", help="comma-separated scans to keep (after the role/exclusion filter)")
@@ -334,6 +337,8 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if (a.tf3_dir is None) == (a.masks is None) or (a.masks is not None and (a.tf4_dir is None or a.fixes)):
         ap.error("give --tf3-dir, or --masks with --tf4-dir (and no --fixes)")
+    if a.role == "test" and (a.tf3_dir is None or a.fixes):
+        ap.error("--role test: reference outlines (--tf3-dir) only, without --fixes")
     fixes = load_fixes(a.fixes) if a.fixes else None
     sp = pd.read_csv(a.splits)
     if a.masks is not None:
