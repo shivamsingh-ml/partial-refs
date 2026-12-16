@@ -1238,7 +1238,7 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
 - **Step 4.5: fold-0 answers, and D4.1 changed to (a) "classifier decides" (Shivam, 2026-12-16).** Our system and the
   ablation answered the 84 threshold-fold cases (job 638559, 56dd2d5, seeded sampling, strict calls: 84/84 cases each,
   no failed call; `results/system/20261215-2121-56dd2d5-system-answers-fold0-638559`). Against the report-derived tooth
-  labels (1,113 labelled teeth per type; `partialref.system.thresholds`, results/system/<thresholds run>), F1 of the
+  labels (1,113 labelled teeth per type; `partialref.system.thresholds`, `results/system/20261216-1041-9f05427-system-thresholds-fold0`, thresholds in `classifier_thresholds.json`: filling 0.124, crown/bridge/implant 0.173, root canal filling 0.141, root-tip lesion 0.020, caries 0.332), F1 of the
   model alone / with C as decided (b: classifier filters the model's yes) / the classifier alone: filling 0.38 / 0.41 /
   0.61 (model recall 0.28), crown/bridge/implant 0.46 / 0.46 / 0.67, root canal filling 0.83 / 0.83 / 0.88, root-tip
   lesion 0.00 / 0.00 / 0.55 (13 positives), caries 0.32 / 0.46 / 0.43 (8 positives). The report models mostly MISS
