@@ -123,6 +123,130 @@ def _eruption(pred: Dict, fdi: int) -> Optional[str]:
     return v.strip().lower() if isinstance(v, str) else None
 
 
+
+# partial-refs, step 4 change C (DECISIONS 2026-12-16): THE CLASSIFIER DECIDES the five per-tooth findings.
+# VQA_CLASSIFIER_FINAL=<json {finding type: threshold}> and VQA_FINAL_SCORES=<json {case_id: {fdi: {type: p}}}>.
+# Unset = submitted. For every tooth with an answer (detected == "yes") the five fields are set from the classifier
+# (p >= t); post-and-core is set False (in our mapping it counts as crown and root canal filling, which the classifier
+# now decides); the model's own values are kept in pred["vqa_raw_five"]. apply_classifier_final then rebuilds the
+# arch lists from these fields after the other rules, so nothing re-sources them; the mask's absence gate still runs
+# last. The report sentences for caries, crowns and periapical lesions are a separate switch (synthesize_report.py,
+# VQA_RENDER_FIVE), so "all five sentences on" can also be run with the model deciding.
+CLASSIFIER_FINAL_FILE = os.getenv("VQA_CLASSIFIER_FINAL", "").strip()
+FINAL_SCORES_FILE = os.getenv("VQA_FINAL_SCORES", "").strip()
+FINAL_FIELDS = {           # finding type -> (fact suffix, field)
+    "ConservativeRestoration": ("morphology", "with_fillings"),
+    "ProstheticDevice": ("morphology", "with_full_crown"),
+    "EndodonticTreatment": ("morphology", "with_endo"),
+    "PeriapicalLesion": ("endodontic_treatment", "periapical_lesion"),
+    "Caries": ("morphology", "with_caries"),
+}
+_FINAL_CACHE: Dict = {}
+# the absence gate also covers caries and periapical lesions when they can reach the text (see _gate_on_absent)
+GATE_FIVE = bool(CLASSIFIER_FINAL_FILE) or _env_on("VQA_RENDER_FIVE")
+
+
+def classifier_final_on() -> bool:
+    if bool(CLASSIFIER_FINAL_FILE) != bool(FINAL_SCORES_FILE):
+        raise RuntimeError("VQA_CLASSIFIER_FINAL and VQA_FINAL_SCORES must be set together")
+    return bool(CLASSIFIER_FINAL_FILE)
+
+
+def _final_inputs() -> Tuple[Dict, Dict]:
+    if not _FINAL_CACHE:
+        t = json.loads(Path(CLASSIFIER_FINAL_FILE).read_text())
+        if set(t) != set(FINAL_FIELDS):
+            raise RuntimeError(f"thresholds must cover exactly {sorted(FINAL_FIELDS)}")
+        _FINAL_CACHE["t"] = {k: float(v) for k, v in t.items()}
+        _FINAL_CACHE["scores"] = json.loads(Path(FINAL_SCORES_FILE).read_text())
+    return _FINAL_CACHE["t"], _FINAL_CACHE["scores"]
+
+
+def classifier_final_pred(pred: Dict) -> Dict:
+    """A copy of the prediction with the five fields of every answered tooth set by the classifier. Fails when an
+    answered tooth has no score (the classifier saw every tooth the segmentation found)."""
+    thresholds, table = _final_inputs()
+    out = json.loads(json.dumps(pred))
+    case_scores = table.get(out.get("case_id"), {})
+    raw, missing = {}, []
+    for key, tooth in _d(out.get("teeth")).items():
+        if not isinstance(tooth, dict) or tooth.get("detected") != "yes":
+            continue
+        fdi = key.removeprefix("tooth_")
+        sc = case_scores.get(fdi)
+        if sc is None or not set(FINAL_FIELDS) <= set(sc):
+            missing.append(fdi)
+            continue
+        raw[fdi] = {}
+        for t, (fact, field) in FINAL_FIELDS.items():
+            blk = tooth.setdefault(f"tooth_{fdi}_{fact}", {})
+            if not isinstance(blk, dict):
+                blk = tooth[f"tooth_{fdi}_{fact}"] = {}
+            raw[fdi][field] = blk.get(field)
+            blk[field] = bool(float(sc[t]) >= thresholds[t])
+        morph = tooth[f"tooth_{fdi}_morphology"]
+        raw[fdi]["with_post_and_core"] = morph.get("with_post_and_core")
+        morph["with_post_and_core"] = False
+    if missing:
+        raise RuntimeError(f"{out.get('case_id')}: answered teeth without classifier scores: {missing}")
+    out["vqa_raw_five"] = raw
+    out["classifier_final"] = {"thresholds": thresholds, "thresholds_file": CLASSIFIER_FINAL_FILE,
+                               "scores_file": FINAL_SCORES_FILE, "teeth": len(raw)}
+    return out
+
+
+def apply_classifier_final(summary: Dict, pred: Dict, notes: List[str]) -> None:
+    """Rebuild, per arch present in the summary, the endodontic (teeth, periapical_teeth), restoration (fillings,
+    crown; post_and_core emptied) and per-tooth caries / periapical entries from the classifier-set fields of the
+    answered teeth. Ignores the model's absence and remnant calls for these five findings (the mask's absence gate
+    runs after this rule). Bridges and implants are untouched."""
+    teeth = _d(pred.get("teeth"))
+    for arch, fdis in ARCH_FDIS.items():
+        block = summary.get(arch)
+        if not isinstance(block, dict):
+            continue
+        answered = [f for f in fdis if _d(teeth.get(f"tooth_{f}")).get("detected") == "yes"]
+        morph = {f: _morph(pred, f) for f in answered}
+        endo_f = {f: _d(_d(teeth.get(f"tooth_{f}")).get(f"tooth_{f}_endodontic_treatment")) for f in answered}
+        endo = block.get("endodontic_summary")
+        if not isinstance(endo, dict):
+            endo = block["endodontic_summary"] = {}
+        endo["teeth"] = sorted(f for f in answered if _true(morph[f].get("with_endo")))
+        endo["periapical_teeth"] = sorted(f for f in answered if _true(endo_f[f].get("periapical_lesion")))
+        rs = block.get("restoration_summary")
+        if not isinstance(rs, dict):
+            rs = block["restoration_summary"] = {}
+        groups = rs.get("groups")
+        if not isinstance(groups, dict):
+            groups = rs["groups"] = {}
+        groups["fillings"] = sorted(f for f in answered if _true(morph[f].get("with_fillings")))
+        groups["crown"] = sorted(f for f in answered if _true(morph[f].get("with_full_crown")))
+        groups["post_and_core"] = []
+        findings = block.get("tooth_findings")
+        if not isinstance(findings, list):
+            findings = block["tooth_findings"] = []
+        by_fdi = {e.get("fdi"): e for e in findings if isinstance(e, dict)}
+        for f in answered:
+            caries = _true(morph[f].get("with_caries"))
+            peri = _true(endo_f[f].get("periapical_lesion"))
+            e = by_fdi.get(f)
+            if e is None:
+                if not (caries or peri):
+                    continue
+                e = {"fdi": f}
+                findings.append(e)
+            m = e.get("morphology") if isinstance(e.get("morphology"), dict) else {}
+            m["caries"] = caries
+            e["morphology"] = m
+            en = e.get("endodontic") if isinstance(e.get("endodontic"), dict) else {}
+            en["periapical_lesion"] = peri
+            en["root_canal_treatment"] = _true(morph[f].get("with_endo"))
+            e["endodontic"] = en
+        findings.sort(key=lambda e: e.get("fdi") if isinstance(e, dict) and isinstance(e.get("fdi"), int) else 99)
+        notes.append(f"{arch}: classifier decides fillings {len(groups['fillings'])}, crown {len(groups['crown'])}, "
+                     f"endo {len(endo['teeth'])}, periapical {len(endo['periapical_teeth'])}, "
+                     f"caries {sum(1 for f in answered if _true(morph[f].get('with_caries')))}")
+
 # ── THE RULE — absent teeth ─────────────────────────────────────────────────
 
 def absent_list(facts: Dict) -> Set[int]:
@@ -195,6 +319,10 @@ def _gate_on_absent(summary: Dict, absent: Set[int], notes: List[str]) -> None:
             keep = [f for f in _ints(endo["teeth"]) if f not in gone]
             dropped += len(_ints(endo["teeth"])) - len(keep)
             endo["teeth"] = keep
+        if GATE_FIVE and endo.get("periapical_teeth"):     # partial-refs: rendered under VQA_RENDER_FIVE
+            keep = [f for f in _ints(endo["periapical_teeth"]) if f not in gone]
+            dropped += len(_ints(endo["periapical_teeth"])) - len(keep)
+            endo["periapical_teeth"] = keep
 
         groups = _d(_d(block.get("restoration_summary")).get("groups"))
         for name, teeth in list(groups.items()):
@@ -204,8 +332,11 @@ def _gate_on_absent(summary: Dict, absent: Set[int], notes: List[str]) -> None:
 
         findings = block.get("tooth_findings")
         if isinstance(findings, list):
+            # partial-refs: the entries carry "fdi", not "tooth", so the submitted test never matched; harmless while
+            # caries and periapical lesions were silenced, fixed under VQA_RENDER_FIVE / VQA_CLASSIFIER_FINAL
+            key = (lambda t: t.get("fdi", t.get("tooth"))) if GATE_FIVE else (lambda t: t.get("tooth"))
             keep = [t for t in findings
-                    if not (isinstance(t, dict) and t.get("tooth") in gone)]
+                    if not (isinstance(t, dict) and key(t) in gone)]
             dropped += len(findings) - len(keep)
             block["tooth_findings"] = keep
 
@@ -536,6 +667,8 @@ def apply(summary: Dict, pred: Dict, facts: Dict) -> Tuple[Dict, List[str]]:
         apply_canals(summary, pred, facts, notes)
     if RULES["atrophy"]:
         apply_atrophy(summary, facts, notes)
+    if classifier_final_on():                       # partial-refs step 4 change C; after every re-sourcing rule
+        apply_classifier_final(summary, pred, notes)
     # THE GATE RUNS LAST, and that ordering is load-bearing. It used to run
     # inside apply_absent, i.e. before the rules that RE-SOURCE the per-tooth
     # findings -- so a filling the gate had just dropped at an absent position
@@ -546,7 +679,7 @@ def apply(summary: Dict, pred: Dict, facts: Dict) -> Tuple[Dict, List[str]]:
     if RULES["absent_teeth"]:
         _gate_on_absent(summary, absent_list(facts), notes)
     summary["source_rules"] = {
-        "applied": sorted(k for k, v in RULES.items() if v),
+        "applied": sorted(k for k, v in RULES.items() if v) + (["classifier_final"] if classifier_final_on() else []),
         "changes": notes,
     }
     return summary, notes

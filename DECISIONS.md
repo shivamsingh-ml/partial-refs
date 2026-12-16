@@ -1248,3 +1248,25 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   the smaller t); the report model still answers everything else. Caveats, stated: the fold-0 F1 of a selected
   threshold is optimistic (the gain is measured once at step 5); the labels follow the reader rule the classifier was
   trained against while the report models were trained on V2V2R's answer key; change A, as built, has little effect.
+- **Step 5 compares four report versions; the ablation is dropped from step 5; how the classifier decides (Shivam,
+  2026-12-16).** V2V2R's report writer renders only fillings and root canal fillings of the five per-tooth findings
+  (caries and crown sentences silenced after low precision on its validation cases; no periapical sentence exists).
+  Switching all five on only in our system would credit the classifier with what is really the removal of silence
+  rules (Shivam's point). So: (1) V2V2R as released; (2) V2V2R with all five sentences on, its model deciding
+  (VQA_RENDER_FIVE) -- the fair baseline; (3) V2V2R's answers with the classifier deciding the five and all sentences
+  on (VQA_RENDER_FIVE + VQA_CLASSIFIER_FINAL) -- same model and template as (2), only the source of the five decisions
+  differs: the main comparison, (3) vs (2); (4) our trained system, classifier deciding, all sentences on. Versions
+  1-3 come from one baseline inference run (post-processing only). The ablation (no scores in the prompt) is not run
+  at step 5: under "classifier decides" it reports the same five findings as our system, and on fold 0 the scores
+  in the prompt changed the answers little; its fold-0 result is reported. Switch details (external/odin2026, off =
+  submitted, checked byte-identical on 3 fold-0 cases): answered teeth only; post-and-core set False (it would add
+  crowns and root canal fillings the classifier did not decide); periapical lesions on any tooth; a tooth may carry a
+  crown and a bridge sentence, or a crown and a filling; the model's own absence and remnant calls are ignored for
+  the five, the mask's absence gate applies; the lower jaw's "no definite osteolytic lesions" sentence is left as
+  submitted; new sentence wording (ours): "Periapical lesion(s) at tooth/teeth X."; crown and caries use V2V2R's own
+  silenced templates. Bug found in review and fixed under the switches only: V2V2R's mask-absence gate never removed
+  caries or periapical entries (it looked for key "tooth"; entries carry "fdi"; periapical_teeth not filtered),
+  harmless while they were silenced; on fold 0, 12 answered teeth per model sit at mask-absent positions. Checks: on
+  all 84 fold-0 cases the classifier-decided reports name exactly the classifier's teeth for all five findings
+  (420/420 case x finding cells; 3 positives at absent positions removed); switches off = byte-identical summaries
+  and reports to the previous code (3 cases). VQA_RENDER_FIVE must be set for postprocess_pred too (the gate).

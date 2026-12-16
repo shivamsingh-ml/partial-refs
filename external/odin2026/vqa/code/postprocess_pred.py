@@ -3209,6 +3209,9 @@ def drop_excluded_maxilla(pred: Dict, schema_path: Optional[str] = None,
 
 # ── Top-level assembly ────────────────────────────────────────────────────
 
+LAST_FINAL_PRED: Optional[Dict] = None     # partial-refs: the classifier-decided prediction the last summary used
+
+
 def postprocess_prediction(pred: Dict, normalize: bool = True,
                            schema_path: Optional[str] = None,
                            quiet: bool = False,
@@ -3253,6 +3256,13 @@ def postprocess_prediction(pred: Dict, normalize: bool = True,
                    else "maxilla_scope says not_included")
             print(f"    [WARN] {case_id}: maxilla excluded ({why}): "
                   f"{'; '.join(arch_notes)}", file=sys.stderr)
+
+    if source_rules.classifier_final_on():          # partial-refs step 4 change C (source_rules.py); unset = submitted
+        if not facts:                               # after the maxilla exclusion, on the normalised prediction
+            raise RuntimeError(f"{case_id}: VQA_CLASSIFIER_FINAL needs the facts file (--facts-dir)")
+        pred = source_rules.classifier_final_pred(pred)
+        global LAST_FINAL_PRED
+        LAST_FINAL_PRED = pred
 
     g = pred.get("global", {}) or {}
     teeth = pred.get("teeth", {}) or {}
@@ -3431,6 +3441,9 @@ def main():
             facts=source_rules.load_facts(
                 args.facts_dir, pred.get("case_id", pf.stem.replace("_pred", ""))))
         case_id = pred.get("case_id", pf.stem.replace("_pred", ""))
+        if source_rules.classifier_final_on():      # partial-refs: the classifier-decided prediction the summary used
+            (Path(args.out_dir) / f"{case_id}_pred.final.json").write_text(
+                json.dumps(LAST_FINAL_PRED, indent=2), encoding="utf-8")
         out_path = Path(args.out_dir) / f"{case_id}_summary.json"
         out_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
         print(f"[{case_id}] -> {out_path}")

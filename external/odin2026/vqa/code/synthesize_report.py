@@ -584,7 +584,7 @@ def render_wisdom_teeth(wisdom: List[Dict], dentition_type: Optional[str] = None
 
 # ── Tooth findings (morphology / endodontic / restoration groupings) ───────
 
-def render_endodontic_summary(endo: Dict) -> List[str]:
+def render_endodontic_summary(endo: Dict, rules_applied: bool = False) -> List[str]:
     """
     The treated teeth, and nothing about HOW they were treated.
 
@@ -596,10 +596,15 @@ def render_endodontic_summary(endo: Dict) -> List[str]:
     report text.
     """
     teeth = as_list(endo.get("teeth"))
-    if not teeth:
-        return []
-    # REAL SNIPPET
-    return [f"Endodontic treatment involving teeth {join_list(teeth)}."]
+    out = []
+    if teeth:
+        # REAL SNIPPET
+        out.append(f"Endodontic treatment involving teeth {join_list(teeth)}.")
+    peri = sorted(f for f in as_list(endo.get("periapical_teeth")) if isinstance(f, int))
+    if RENDER_FIVE and rules_applied and peri:     # partial-refs, VQA_RENDER_FIVE (wording ours)
+        out.append(f"Periapical {'lesion' if len(peri) == 1 else 'lesions'} at {teeth_word(peri).lower()} "
+                   f"{join_list(peri)}.")
+    return out
 
 
 # Fillings reach the report again as of 2026-08-16; crown and post-and-core do
@@ -607,6 +612,13 @@ def render_endodontic_summary(endo: Dict) -> List[str]:
 # sentence is only safe when THE RULE -- fillings has re-sourced the group:
 # see render_restoration_summary.
 RENDER_FILLINGS = True
+
+# partial-refs, step 4 change C (DECISIONS 2026-12-16): VQA_RENDER_FIVE=1 switches on the sentences V2V2R silenced
+# for the per-tooth findings -- caries and crown (its own templates, kept verbatim in the docstrings below) and a
+# periapical-lesion sentence (no submitted template; wording ours) -- so the five per-tooth findings all reach the
+# text, whoever decides them (the model, or the classifier with VQA_CLASSIFIER_FINAL). Like fillings, they are
+# rendered only when the source rules ran. Post-and-core stays silent. Unset = submitted.
+RENDER_FIVE = os.getenv("VQA_RENDER_FIVE", "0").strip().lower() in ("1", "true", "yes", "on")
 
 
 def render_restoration_summary(restorations: Dict,
@@ -658,15 +670,20 @@ def render_restoration_summary(restorations: Dict,
     if not (RENDER_FILLINGS and rules_applied):
         return []
     groups = restorations.get("groups") or {}
+    out = []
+    if RENDER_FIVE:                                 # partial-refs, VQA_RENDER_FIVE: the submitted crown sentence
+        crowns = sorted(f for f in as_list(groups.get("crown")) if isinstance(f, int))
+        if crowns:
+            out.append(f"Prosthetic crown(s) on {teeth_word(crowns).lower()} {join_list(crowns)}.")
     fillings = [f for f in as_list(groups.get("fillings")) if isinstance(f, int)]
     if not fillings:
-        return []
+        return out
     # REAL SNIPPET, restored verbatim.
-    return [f"Conservative composite restoration(s) on "
-            f"{teeth_word(fillings).lower()} {join_list(sorted(fillings))}."]
+    return out + [f"Conservative composite restoration(s) on "
+                  f"{teeth_word(fillings).lower()} {join_list(sorted(fillings))}."]
 
 
-def render_morphology_findings(tooth_findings: List[Dict]) -> List[str]:
+def render_morphology_findings(tooth_findings: List[Dict], rules_applied: bool = False) -> List[str]:
     """
     SILENCED -- morphology contributes nothing to the report.
 
@@ -700,7 +717,13 @@ def render_morphology_findings(tooth_findings: List[Dict]) -> List[str]:
     bool with no confidence field. "Destructive" is a severity the fact does
     not distinguish -- it was chosen for n-gram overlap, not accuracy.
     """
-    return []
+    if not (RENDER_FIVE and rules_applied):        # partial-refs, VQA_RENDER_FIVE: the submitted caries sentence
+        return []
+    carious = sorted(t["fdi"] for t in tooth_findings or [] if isinstance(t, dict) and isinstance(t.get("fdi"), int)
+                     and isinstance(t.get("morphology"), dict) and t["morphology"].get("caries") is True)
+    if not carious:
+        return []
+    return [f"Destructive caries involving {teeth_word(carious).lower()} {join_list(carious)}."]
 
 
 def render_tooth_findings(tooth_findings: List[Dict], endo_summary: Optional[Dict],
@@ -716,9 +739,9 @@ def render_tooth_findings(tooth_findings: List[Dict], endo_summary: Optional[Dic
     render_restoration_summary.
     """
     out = []
-    out.extend(render_morphology_findings(tooth_findings))
+    out.extend(render_morphology_findings(tooth_findings, rules_applied))
     if endo_summary:
-        out.extend(render_endodontic_summary(endo_summary))
+        out.extend(render_endodontic_summary(endo_summary, rules_applied))
     if restoration_summary:
         out.extend(render_restoration_summary(restoration_summary, rules_applied))
     return out
