@@ -1277,3 +1277,8 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   report's template sentences; headline = macro-F1 over the five findings, V3 - V2, 95 % paired case bootstrap (2,000,
   seed 20261216); secondaries: V4/V1, centre A, per-case F1, corrected precision, crowns against the outlines (test),
   whole-report parser on V2 and V4, dentist's blinded check of caries and periapical lesions.
+- **Evaluation plan amended before any output (Shivam, 2026-12-16):** challenge metrics added as secondary,
+  comparability only -- BLEU-4, METEOR, RadFact logical P/R/F1 and the final score (0.8 clinical + 0.2 captioning)
+  with V2V2R's copy of the official scorer, judge Qwen3-14B bf16 as in V2V2R's runs (judge_server logs in its backup),
+  local; all four versions, test and centre A (`reports/EVAL_PLAN.md`, secondary 7). Qwen3-14B is no longer in
+  models/ and must be downloaded again (separate job).

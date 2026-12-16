@@ -63,6 +63,15 @@ No significance tests beyond the intervals; all five findings reported, none dro
    plus a random sample of each version's positives, shown blinded to the version; the dentist judges present /
    absent from the images. Sample size set with Shivam before the check.
 
+7. **Challenge metrics, for comparability only** (added 2026-12-16, before any output; not used for conclusions):
+   BLEU-4 and METEOR (captioning score = their mean), RadFact logical precision / recall / F1 (clinical score) and
+   the challenge's final score 0.8 x clinical + 0.2 x captioning, with V2V2R's copy of the official scorer
+   (`external/odin2026/vqa/code/official_ranking.py`, defaults incl. the normal-findings filter; radfact_lite
+   version recorded). Judge: Qwen3-14B (bf16, max length 8192), as in V2V2R's own evaluation runs, served locally
+   (to be downloaded again; job confirmed separately); if it cannot be used, any other judge is a logged deviation.
+   All four versions, test and centre A. These metrics score against single reports and so reward silence; V1 may
+   score well on them while stating less, which the paper shows next to the per-tooth result.
+
 **Breakdowns (descriptive):** by centre within the test set (P, F, S); single- vs double-read cases.
 
 ## 5. What is not done
@@ -79,6 +88,7 @@ for development purposes. Fold-0 numbers are not reported as results (only as ho
 | Baseline + our system on 202 cases, one job | ~5 h (41 s/case/model measured on fold 0) |
 | Versions V1-V4 (post-processing, report writing), scoring | CPU |
 | Parser on V2 and V4 reports (secondary 5) | ~2-3 h |
+| RadFact judge on 4 versions x 202 reports (secondary 7); BLEU/METEOR on CPU | ~1-3 h |
 
 ## Decisions (Shivam, 2026-12-16: all five as written)
 
