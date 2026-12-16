@@ -135,7 +135,7 @@ PY
 }
 for ROLE in test external_A; do
   T0=$(date +%s)
-  for V in ${VERSIONS//,/ }; do score "$ROLE" "$V" 1 & done; wait
+  PIDS=(); for V in ${VERSIONS//,/ }; do score "$ROLE" "$V" 1 & PIDS+=($!); done; wait "${PIDS[@]}"   # not the server
   for V in ${VERSIONS//,/ }; do
     n=$(drop_unscored "$ROLE" "$V"); [ "$n" = 0 ] || { echo "$ROLE $V: $n cases without RadFact, retrying once"; score "$ROLE" "$V" 2; }
   done
@@ -159,7 +159,7 @@ done
 for ROLE in test external_A; do
   [ -s "$OUT/cases2_$ROLE.txt" ] || continue
   T0=$(date +%s)
-  for V in ${VERSIONS//,/ }; do score "$ROLE" "$V" 1 "$OUT/ref2" "$REFS2" cases2 & done; wait
+  PIDS=(); for V in ${VERSIONS//,/ }; do score "$ROLE" "$V" 1 "$OUT/ref2" "$REFS2" cases2 & PIDS+=($!); done; wait "${PIDS[@]}"
   for V in ${VERSIONS//,/ }; do
     n=$(drop_unscored "$ROLE" "$V" "$OUT/ref2")
     [ "$n" = 0 ] || { echo "ref2 $ROLE $V: $n cases without RadFact, retrying once"; score "$ROLE" "$V" 2 "$OUT/ref2" "$REFS2" cases2; }
