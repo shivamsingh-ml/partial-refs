@@ -1297,3 +1297,11 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   seen).** The ablation model (no classifier scores in the prompt) answers the same 202 held-out cases; version V5 =
   its answers + the classifier-decides switches; V4 vs V5 tests the hint on the final data (EVAL_PLAN secondary 9).
   The earlier choice to drop it (to save ~2 GPU-hours) is reversed so the claim does not rest on 84 fold-0 cases.
+- **Step 5 primary results (2026-12-16; `reports/REPORT_STEP5.md`).** Final run job 638872 (80ffbcf) and no-hint
+  job 638875 (0ef5e35): 202/202 cases per model, 0 failed, V1-V5 202/202 reports; scored with `score_final` at
+  8448ddd (clean), test and centre A separately (`results/final/20261216-1334-80ffbcf-final-638872/score-*-8448ddd/`).
+  Headline macro-F1 V3 - V2: test +0.101 [+0.061, +0.142]; centre A -0.004 [-0.029, +0.022] (scenario B). Centre A:
+  the classifier over-calls (predicted about twice the positives for fillings, prostheses, crowns); cut-offs stay as
+  set on development data (locked plan). V4 vs V3 and V5 vs V4 are zero by construction for the five findings (the
+  classifier decides them; the report model only sets which teeth are answered), so they are not evidence about the
+  hint or changes A/B; the hint claim rests on the fold-0 model-alone comparison and the whole-report metrics.
