@@ -72,6 +72,10 @@ No significance tests beyond the intervals; all five findings reported, none dro
    All four versions, test and centre A. These metrics score against single reports and so reward silence; V1 may
    score well on them while stating less, which the paper shows next to the per-tooth result.
 
+8. **Added 2026-12-16, before any output:** the crown finding is reported as "prosthesis at the tooth" (the label's
+   meaning) with a crown-only sensitivity and hits by prosthesis type; periapical lesions split by the root canal
+   filling label; per-case F1 averaged over cases with at least one positive label (same cases for all versions).
+
 **Breakdowns (descriptive):** by centre within the test set (P, F, S); single- vs double-read cases.
 
 ## 5. What is not done

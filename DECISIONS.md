@@ -1282,3 +1282,14 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   with V2V2R's copy of the official scorer, judge Qwen3-14B bf16 as in V2V2R's runs (judge_server logs in its backup),
   local; all four versions, test and centre A (`reports/EVAL_PLAN.md`, secondary 7). Qwen3-14B is no longer in
   models/ and must be downloaded again (separate job).
+- **Scoring code and three pre-output amendments to the evaluation plan (Shivam, 2026-12-16).**
+  `partialref.system.score_final` implements EVAL_PLAN §3-4 (reviewed; checked on fold-0 reports built from our
+  system's fold-0 answers, development data only). Amendments, decided before any test output: (1) the per-tooth
+  "crown/bridge/implant" label is the parser's ProstheticDevice (crown, whole bridge span, post-and-core, orthodontic,
+  removable; fold 0: 79 bridge, 45 crown, 12 orthodontic, 4 post of 140 positives) while V2V2R's sentence says
+  "crown", so the paper calls it "prosthesis at the tooth" and adds a crown-only sensitivity (positives = crown
+  mentions, other prosthesis types left out) and hits by prosthesis type; (2) per-case F1 is averaged over the cases
+  with at least one positive label for the finding, the same cases for every version; (3) periapical lesions are also
+  reported split by the root canal filling label. Bridge positions: V2V2R's bridge sentence never names teeth ("Prosthetic
+  bridge exists.", all 12 on fold 0), so pontic positions are misses for every version (stated; counted descriptively).
+  Each scoring call covers one split role (test or centre A, never pooled).
