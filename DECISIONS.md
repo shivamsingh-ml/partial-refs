@@ -1293,3 +1293,7 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   reported split by the root canal filling label. Bridge positions: V2V2R's bridge sentence never names teeth ("Prosthetic
   bridge exists.", all 12 on fold 0), so pontic positions are misses for every version (stated; counted descriptively).
   Each scoring call covers one split role (test or centre A, never pooled).
+- **No-hint model also on the final cases (Shivam, 2026-12-16, while job 638872 was running and before any output was
+  seen).** The ablation model (no classifier scores in the prompt) answers the same 202 held-out cases; version V5 =
+  its answers + the classifier-decides switches; V4 vs V5 tests the hint on the final data (EVAL_PLAN secondary 9).
+  The earlier choice to drop it (to save ~2 GPU-hours) is reversed so the claim does not rest on 84 fold-0 cases.

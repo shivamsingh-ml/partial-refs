@@ -76,6 +76,10 @@ No significance tests beyond the intervals; all five findings reported, none dro
    meaning) with a crown-only sensitivity and hits by prosthesis type; periapical lesions split by the root canal
    filling label; per-case F1 averaged over cases with at least one positive label (same cases for all versions).
 
+9. **Added 2026-12-16, before any output was seen:** V5 = the no-hint model (trained like V4 without the classifier
+   scores in the prompt) with the classifier deciding, all sentences on. **V4 vs V5** isolates the hint (change A) on
+   the final data, in addition to its fold-0 result; same metrics and bootstrap.
+
 **Breakdowns (descriptive):** by centre within the test set (P, F, S); single- vs double-read cases.
 
 ## 5. What is not done

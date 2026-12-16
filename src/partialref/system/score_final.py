@@ -256,8 +256,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--role", required=True, choices=["test", "external_A", "dev"],
                     help="one split role per call: test and centre A are never pooled (EVAL_PLAN §2)")
     ap.add_argument("--splits", default=Path("configs/splits/v1/splits.csv"), type=Path)
-    ap.add_argument("--versions", default="V1,V2,V3,V4")
-    ap.add_argument("--compare", default="V2:V3,V2:V4,V1:V2", help="A:B pairs, difference B - A")
+    ap.add_argument("--versions", default="V1,V2,V3,V4,V5")
+    ap.add_argument("--compare", default="V2:V3,V2:V4,V1:V2,V5:V4", help="A:B pairs, difference B - A")
     ap.add_argument("--answers", type=Path, help="answers for the descriptive count (default <run>/baseline/predictions)")
     ap.add_argument("--out", required=True, type=Path)
     a = ap.parse_args(argv)

@@ -23,6 +23,9 @@
 # set -- nobody reads report text or answers before scoring (EVAL_PLAN §5).
 #   CASE_IDS=A003,F003,P002,S0003 sbatch --time=00:50:00 jobs/final_run.sbatch   # check: 1 case per centre; output deleted after
 #   sbatch jobs/final_run.sbatch                                             # all 202
+#   MODE=ablation ANSWERS=data/final/<run> sbatch jobs/final_run.sbatch
+#       (DECISIONS 2026-12-16, before any output was seen) the no-hint model (models/Qwen3.5-9B-AWQ-system-ablation)
+#       on the same cases into <run>/ablation, and version V5 = its answers + the V3/V4 switches; V1-V4 untouched
 #   MODE=reports ANSWERS=data/final/<run> srun -p cpu --qos=cpu -c 2 --mem=8G bash jobs/final_run.sbatch
 #       rebuild the four versions from an existing run's answers (CPU; srun ignores the #SBATCH lines)
 set -euo pipefail
@@ -33,13 +36,14 @@ QA=$IN/qa_pairs.jsonl
 THRESH=$PROJECT_DIR/results/system/20261216-1041-9f05427-system-thresholds-fold0/classifier_thresholds.json
 BASE_MODEL=$PROJECT_DIR/models/Qwen3.5-9B-AWQ-v2v2r-baseline
 SYS_MODEL=$PROJECT_DIR/models/Qwen3.5-9B-AWQ-system
+ABL_MODEL=$PROJECT_DIR/models/Qwen3.5-9B-AWQ-system-ablation
 APP=$PROJECT_DIR/external/odin2026
 SERVE_PY=$HOME/miniconda3/envs/pr_serve/bin/python
 MODE=${MODE:-all}
 case "$MODE" in
   all) [ -z "${ANSWERS:-}" ] || { echo "MODE=all writes a new run; do not set ANSWERS"; exit 2; } ;;
-  reports) [ -n "${ANSWERS:-}" ] || { echo "MODE=reports needs ANSWERS=<existing run folder>"; exit 2; } ;;
-  *) echo "MODE must be all or reports"; exit 2 ;;
+  reports|ablation) [ -n "${ANSWERS:-}" ] || { echo "MODE=$MODE needs ANSWERS=<existing run folder>"; exit 2; } ;;
+  *) echo "MODE must be all, ablation or reports"; exit 2 ;;
 esac
 # nothing from the submitting shell may change decoding or a version: clear every switch these scripts read
 for v in $(compgen -e | grep -E '^(VQA_|TEMPERATURE$|RETRY_TEMPERATURE$|STRUCTURED_OUTPUTS$|MAX_CONCURRENCY$)'); do
@@ -63,14 +67,15 @@ else
   mapfile -t CASES < <(grep . "$D/cases.txt")          # the run's own case list
 fi
 echo "cases: ${#CASES[@]}"
-for f in "$QA" "$IN/tooth_scores.json" "$THRESH" "$BASE_MODEL/config.json" "$SYS_MODEL/config.json"; do
+for f in "$QA" "$IN/tooth_scores.json" "$THRESH" "$BASE_MODEL/config.json" "$SYS_MODEL/config.json" \
+         "$ABL_MODEL/config.json"; do
   [ -e "$f" ] || { echo "missing input: $f"; exit 1; }
 done
 # frozen inputs, recorded
 { sha256sum "$QA" "$IN/tooth_scores.json" "$IN/cases.txt" "$THRESH" \
     "$PROJECT_DIR/results/perception/20261211-1557-0cf78b2-tooth-classifier-seg/scores.parquet"
   find -L "$IN/facts" -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum
-  for M in "$BASE_MODEL" "$SYS_MODEL"; do
+  for M in "$BASE_MODEL" "$SYS_MODEL" "$ABL_MODEL"; do
     find "$M" -maxdepth 1 -type f \( -name '*.safetensors' -o -name '*.json' -o -name '*.jinja' -o -name '*.txt' \) \
       -print0 | sort -z | xargs -0 sha256sum
   done; } | sed "s#$PROJECT_DIR/##" > "$RES/inputs.sha256"
@@ -157,6 +162,11 @@ PY
   run_model baseline "$BASE_MODEL" ""
   run_model system "$SYS_MODEL" "$IN/tooth_scores.json"
 fi
+if [ "$MODE" = ablation ]; then
+  [ ! -e "$D/ablation" ] || { echo "$D/ablation exists already"; exit 2; }
+  nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+  run_model ablation "$ABL_MODEL" ""
+fi
 
 # the four report versions (CPU, seconds)
 version() {   # $1 version, $2 answers, then env assignments
@@ -171,9 +181,14 @@ version() {   # $1 version, $2 answers, then env assignments
     | tee -a "$RES/counts.txt"
 }
 FINAL=(VQA_RENDER_FIVE=1 VQA_CLASSIFIER_FINAL="$THRESH" VQA_FINAL_SCORES="$IN/tooth_scores.json")
-version V1 baseline VQA_RENDER_FIVE=0
-version V2 baseline VQA_RENDER_FIVE=1
-version V3 baseline "${FINAL[@]}"
-version V4 system "${FINAL[@]}"
+if [ "$MODE" = ablation ]; then
+  version V5 ablation "${FINAL[@]}"
+else
+  version V1 baseline VQA_RENDER_FIVE=0
+  version V2 baseline VQA_RENDER_FIVE=1
+  version V3 baseline "${FINAL[@]}"
+  version V4 system "${FINAL[@]}"
+  # V5 is built only by MODE=ablation (it may run while this job does; no partial answers are ever read here)
+fi
 cp "$D/cases.txt" "$RES/"
 echo "results: $RES  answers and reports: $D  done=$(date -Is)"
