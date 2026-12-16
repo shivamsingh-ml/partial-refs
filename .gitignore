@@ -50,3 +50,6 @@ external/odin2026/vqa/code/fewshot_examples/
 *.env
 *.env.*
 *token*
+
+# manuscript drafts stay local until submission (Shivam, 2026-12-16)
+paper/
