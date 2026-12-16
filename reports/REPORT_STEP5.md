@@ -89,10 +89,31 @@ root canal 0.74 -> 0.81, periapical 0 -> 0.14, caries 0 -> 0.05; centre A fillin
   and the net is zero; root canal fillings get worse. This matches what was seen before the final run (higher scores
   and more pulp mislabelling at centre A). The cut-offs were set on development data (P/F/S) and are not changed
   (locked plan); any per-site recalibration would be a separate, labelled analysis.
-- Corrected precision (pending) is most relevant for centre A: it estimates how many of the extra calls are findings
-  the authors did not write.
+
+### 5.1 How far centre A can be read (interpretation added after the results, Shivam, 2026-12-16)
+
+Centre A is weaker evidence than the test set, for reasons recorded before the final run:
+
+1. **No image truth.** Centre A has no reference outlines (EVAL_PLAN §4 item 4, test only); the classifier measures our own
+   predicted outlines there.
+2. **No reader profiles.** Single reads, so every unmentioned finding counts as absent (EVAL_PLAN §3, "the harsher,
+   report-literal test"). On P/F/S, findings an author never writes are not counted against a system; on centre A
+   they are.
+3. **Outside the classifier's training range.** Median feature distance to the nearest development tooth: test 1.21,
+   centre A 2.94 (DECISIONS, step 4.1).
+
+Consequences for reading the centre A numbers:
+
+- **Recall is interpretable** (a written finding is almost always present): V3 raises recall for fillings
+  (0.24 -> 0.52) and prostheses (0.30 -> 0.47), and lowers it for root canal fillings (0.75 -> 0.65). The root canal
+  loss is a real loss at the new site.
+- **Precision is not interpretable:** an unknown share of the extra calls may be findings the authors did not write.
+  Corrected precision cannot resolve this for centre A, because it needs per-author reporting rates and centre A
+  authors have none.
+- **Framing for the paper:** the main claim rests on the test set; centre A is the pre-specified external check with
+  report-only labels, reported in full, with the limits above. No number or plan item changes; centre A stays in.
 
 ## 6. Not yet done (EVAL_PLAN secondaries)
 
-Corrected precision; crowns against the hand-drawn outlines (test); challenge metrics (BLEU-4, METEOR, RadFact,
+Corrected precision (test only, see 5.1); crowns against the hand-drawn outlines (test); challenge metrics (BLEU-4, METEOR, RadFact,
 final score; GPU, needs approval); whole-report parser on V2 and V4 (GPU, needs approval); dentist's blinded check.
