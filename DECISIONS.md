@@ -1305,3 +1305,12 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   set on development data (locked plan). V4 vs V3 and V5 vs V4 are zero by construction for the five findings (the
   classifier decides them; the report model only sets which teeth are answered), so they are not evidence about the
   hint or changes A/B; the hint claim rests on the fold-0 model-alone comparison and the whole-report metrics.
+- **Challenge metrics setup (Shivam, 2026-12-16; EVAL_PLAN §4 item 7, V1-V5 per amendment 9).** Scorer env
+  `pr_eval` (Python 3.11): radfact_lite from git (AImageLab-zip/radfact_lite, commit 053f680 = HEAD, the
+  "2026-08-09+" prompts V2V2R's summary.json records; PyPI 0.1.0 has the older prompts), nltk 3.10.4 + WordNet, openai.
+  References: `<case>_<i>.txt` in V2V2R's order (split_dataset_v03: English reports sorted on the numbers in the file
+  name); RadFact and BLEU/METEOR against the first reference only, as in V2V2R's evaluation runs (its union of readers
+  is for training labels, not scoring). Judge Qwen3-14B bf16, max length 8192, as in V2V2R; deviations that do not
+  change scores: gpu-memory 0.92 (V2V2R 0.85), batch size 1, the five versions of a role scored in parallel against one
+  server (batching can only change bf16 rounding), vLLM 0.19 (V2V2R's container version unknown). Cases without a
+  RadFact score after a failed judge call are retried once and counted. `jobs/challenge_metrics.sbatch` (reviewed).
