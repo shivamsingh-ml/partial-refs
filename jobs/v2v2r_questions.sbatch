@@ -16,6 +16,9 @@
 #   diagnostic: CASE_IDS=A,B,C sbatch jobs/v2v2r_questions.sbatch
 #   full:       sbatch --array=0-19 jobs/v2v2r_questions.sbatch          (development cases split in NPARTS=20 parts;
 #               retry failed parts with e.g. --array=3,7 -- finished cases are skipped)
+#   step 5 (DECISIONS 2026-12-16): ROLES=test,external_A OUT=data/v2v2r_questions/ours-a7036317a084-heldout \
+#               NPARTS=4 sbatch --array=0-3 jobs/v2v2r_questions.sbatch   (the 202 held-out cases; scans only, no
+#               report or label is read)
 # Prints only status, timings and counts.
 set -euo pipefail
 PROJECT_DIR=/msc/home/ssingh54/partial-refs; cd "$PROJECT_DIR"
@@ -23,6 +26,8 @@ DATA_DIR=/msc/home/ssingh54/Datasets/ToothFairy4
 APP=$PROJECT_DIR/external/odin2026
 MASKS=$PROJECT_DIR/data/seg_eval/ours-a7036317a084-all-side
 OUT=${OUT:-$PROJECT_DIR/data/v2v2r_questions/ours-a7036317a084}
+case "$OUT" in /*) ;; *) OUT=$PROJECT_DIR/$OUT ;; esac
+ROLES=${ROLES:-dev}
 PR_PY=$HOME/miniconda3/envs/cbct_partialref/bin/python
 # NPARTS is fixed (not the number of submitted tasks), so a retry with --array=3,7 runs exactly parts 3 and 7
 NPARTS=${NPARTS:-20}; PART=${SLURM_ARRAY_TASK_ID:-0}
@@ -32,17 +37,18 @@ echo "node=$(hostname) job=${SLURM_JOB_ID:-none} part=$PART/$NPARTS sha=$SHA sta
 
 if [ -n "${CASE_IDS:-}" ]; then
   CASES=${CASE_IDS//,/ }; NPARTS=1
-else   # development cases, sorted, every NPARTS-th starting at PART
-  CASES=$("$PR_PY" - "$NPARTS" "$PART" <<'PY'
+else   # cases of the split roles in ROLES (default: development), sorted, every NPARTS-th starting at PART
+  CASES=$("$PR_PY" - "$NPARTS" "$PART" "$ROLES" <<'PY'
 import csv, sys
-n, k = int(sys.argv[1]), int(sys.argv[2])
-dev = sorted(r["case_id"] for r in csv.DictReader(open("configs/splits/v1/splits.csv")) if r["role"] == "dev")
+n, k, roles = int(sys.argv[1]), int(sys.argv[2]), set(sys.argv[3].split(","))
+dev = sorted(r["case_id"] for r in csv.DictReader(open("configs/splits/v1/splits.csv")) if r["role"] in roles)
 print(" ".join(dev[k::n]))
 PY
 )
 fi
+[ -n "$CASES" ] || { echo "no cases for ROLES=$ROLES"; exit 2; }
 echo "cases: $(echo $CASES | wc -w)"
-mkdir -p "$OUT"; echo "$(date -Is) job=${SLURM_JOB_ID:-none} part=$PART sha=$SHA masks=$MASKS" >> "$OUT/RUNS.txt"
+mkdir -p "$OUT"; echo "$(date -Is) job=${SLURM_JOB_ID:-none} part=$PART sha=$SHA roles=$ROLES masks=$MASKS" >> "$OUT/RUNS.txt"
 
 export VLM_PYTHON=$HOME/miniconda3/envs/pr_serve/bin/python
 export VLM_CODE_DIR=$APP/vqa/code VLM_SCHEMA=$APP/vqa/schema/schema.json VLM_MODEL_PATH=/dev/null
