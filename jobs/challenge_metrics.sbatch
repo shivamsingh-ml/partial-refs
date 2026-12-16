@@ -17,6 +17,9 @@
 # Test and centre A scored separately (corpus-level BLEU per role). The five versions of a role run in parallel
 # against one server (per-case scores are independent; batching can only change bf16 rounding). Batch size 1, so a
 # failed judge call loses one case; cases without a RadFact score are retried once and then counted.
+# Added after the primary results (DECISIONS 2026-12-16): RadFact etc. also against the SECOND report of each
+# double-read case (references_r2), all versions, under $OUT/ref2/; the job prints mean per-case RadFact F1 against
+# reader 1 vs reader 2 on the same cases.
 # Report text never appears in the job log; scorer.log (results/, gitignored) can hold model JSON on a failed call.
 #   check:  LIMIT=3 VERSIONS=V1,V3 sbatch --export=ALL --time=01:00:00 jobs/challenge_metrics.sbatch
 #   full:   sbatch jobs/challenge_metrics.sbatch
@@ -41,6 +44,11 @@ if [ ! -f "${REFS}_manifest.json" ]; then
   rm -rf "$REFS"
   python -m partialref.system.challenge_inputs --tf4-dir /msc/home/ssingh54/Datasets/ToothFairy4 --cases "$RUN/cases.txt" --out "$REFS"
 fi
+REFS2=$RUN/references_r2
+if [ ! -f "${REFS2}_manifest.json" ]; then
+  rm -rf "$REFS2"
+  python -m partialref.system.challenge_inputs --tf4-dir /msc/home/ssingh54/Datasets/ToothFairy4 --cases "$RUN/cases.txt" --rank 2 --out "$REFS2"
+fi
 for ROLE in test external_A; do
   python - "$RUN/cases.txt" "$ROLE" "$LIMIT" > "$OUT/cases_$ROLE.txt" <<'PY'
 import sys, pandas as pd
@@ -49,7 +57,16 @@ sp = pd.read_csv("configs/splits/v1/splits.csv"); keep = set(sp.loc[sp.role == s
 sel = [c for c in cases if c in keep]; n = int(sys.argv[3])
 print("\n".join(sel[:n] if n else sel))
 PY
+  # double-read cases of the role (a second reference exists); with LIMIT, the first LIMIT of them
+  python - "$OUT/cases_$ROLE.txt" "$REFS2" "$LIMIT" "$RUN/cases.txt" "$ROLE" > "$OUT/cases2_$ROLE.txt" <<'PY'
+import sys, os, pandas as pd
+cases = open(sys.argv[4]).read().split()
+sp = pd.read_csv("configs/splits/v1/splits.csv"); keep = set(sp.loc[sp.role == sys.argv[5], "case_id"])
+sel = [c for c in cases if c in keep and os.path.exists(f"{sys.argv[2]}/{c}_1.txt")]; n = int(sys.argv[3])
+print("\n".join(sel[:n] if n else sel))
+PY
 done
+echo "double-read cases (second reference): test $(grep -c . "$OUT/cases2_test.txt" || true), external_A $(grep -c . "$OUT/cases2_external_A.txt" || true)"
 NT=$(wc -l < "$OUT/cases_test.txt"); NA=$(wc -l < "$OUT/cases_external_A.txt")
 WANT_T=$([ "$LIMIT" = 0 ] && echo 107 || echo "$LIMIT"); WANT_A=$([ "$LIMIT" = 0 ] && echo 95 || echo "$LIMIT")
 [[ "$NT" == "$WANT_T" && "$NA" == "$WANT_A" ]] || { echo "case lists: test $NT, external_A $NA (want $WANT_T, $WANT_A)"; exit 1; }
@@ -93,16 +110,18 @@ for i in $(seq 1 120); do
 done
 curl -sf "http://127.0.0.1:$PORT/v1/models" 2>/dev/null | grep -q qwen3-14b-text || { echo "server not ready after 20 min"; exit 1; }
 
-score() {   # role version pass -> runs the scorer (resumes), appends to scorer.log
-  local D=$OUT/$1/$2; mkdir -p "$D"
-  mapfile -t CASES < "$OUT/cases_$1.txt"
+score() {   # role version pass [base refs cases-prefix] -> runs the scorer (resumes), appends to scorer.log
+  local B=${4:-$OUT} R=${5:-$REFS} L=${6:-cases}
+  local D=$B/$1/$2; mkdir -p "$D"
+  mapfile -t CASES < "$OUT/${L}_$1.txt"
+  [ "${#CASES[@]}" -gt 0 ] || return 0
   "$EVAL_PY" external/odin2026/vqa/code/official_ranking.py --schema external/odin2026/vqa/schema/schema.json \
-    --synthesized-dir "$RUN/$2/reports" --reports-dir "$REFS" --out-dir "$D" \
+    --synthesized-dir "$RUN/$2/reports" --reports-dir "$R" --out-dir "$D" \
     --judge-backend vllm --vllm-url "http://127.0.0.1:$PORT/v1" --model qwen3-14b-text \
     --batch-size 1 --resume --case-ids "${CASES[@]}" >> "$D/scorer.log" 2>&1 || echo "$1 $2 pass $3: scorer exit $?"
 }
-drop_unscored() {   # removes rows without a RadFact score so --resume redoes them; prints how many
-  "$EVAL_PY" - "$OUT/$1/$2/results.jsonl" <<'PY'
+drop_unscored() {   # role version [base]: removes rows without a RadFact score so --resume redoes them; prints how many
+  "$EVAL_PY" - "${3:-$OUT}/$1/$2/results.jsonl" <<'PY'
 import json, sys
 p = sys.argv[1]
 try:
@@ -134,6 +153,30 @@ print(f"{d.split('/')[-2]} {d.split('/')[-1]}: cases {want}, rows {len(rows)}, w
       "  ".join(f"{k}={a[k]:.4f}" for k in keys if isinstance(a.get(k), (int, float))))
 PY
     echo "   warn/error lines in scorer.log: $(grep -c '\[WARN\]\|\[ERROR\]\|Traceback' "$D/scorer.log" || true)"
+  done
+done
+# second reader as reference (double-read cases only)
+for ROLE in test external_A; do
+  [ -s "$OUT/cases2_$ROLE.txt" ] || continue
+  T0=$(date +%s)
+  for V in ${VERSIONS//,/ }; do score "$ROLE" "$V" 1 "$OUT/ref2" "$REFS2" cases2 & done; wait
+  for V in ${VERSIONS//,/ }; do
+    n=$(drop_unscored "$ROLE" "$V" "$OUT/ref2")
+    [ "$n" = 0 ] || { echo "ref2 $ROLE $V: $n cases without RadFact, retrying once"; score "$ROLE" "$V" 2 "$OUT/ref2" "$REFS2" cases2; }
+  done
+  echo "ref2 $ROLE: $(( $(date +%s) - T0 )) s for $(wc -l < "$OUT/cases2_$ROLE.txt") cases x ${VERSIONS//,/ }"
+  for V in ${VERSIONS//,/ }; do
+    "$EVAL_PY" - "$OUT/$ROLE/$V/results.jsonl" "$OUT/ref2/$ROLE/$V/results.jsonl" <<'PY' || echo "ref2 $ROLE $V: no comparison"
+import json, sys, statistics as st
+f = lambda p: {r["case_id"]: r.get("logical_f1") for r in (json.loads(l) for l in open(p) if l.strip())}
+a, b = f(sys.argv[1]), f(sys.argv[2])
+both = [c for c in b if b[c] is not None and a.get(c) is not None]
+if both:
+    d = [b[c] - a[c] for c in both]
+    print(f"ref2 {sys.argv[2].split('/')[-3]} {sys.argv[2].split('/')[-2]}: {len(both)} cases, mean RadFact F1 reader 1 "
+          f"{st.mean(a[c] for c in both):.4f}, reader 2 {st.mean(b[c] for c in both):.4f}, "
+          f"mean |difference| per case {st.mean(abs(x) for x in d):.4f}")
+PY
   done
 done
 echo "done=$(date -Is)"

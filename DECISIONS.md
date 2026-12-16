@@ -1314,3 +1314,9 @@ Dated log of non-trivial choices (HANDOFF §0 rule 10). Format: date — decisio
   change scores: gpu-memory 0.92 (V2V2R 0.85), batch size 1, the five versions of a role scored in parallel against one
   server (batching can only change bf16 rounding), vLLM 0.19 (V2V2R's container version unknown). Cases without a
   RadFact score after a failed judge call are retried once and counted. `jobs/challenge_metrics.sbatch` (reviewed).
+- **RadFact against the second reader (Shivam, 2026-12-16; analysis added after the primary results, not in the
+  locked plan).** For the 76 double-read held-out cases (test 74 + centre A 2 expected; counted by the job), all five
+  versions are also scored with the case's second report (V2V2R's order) as the reference (`references_r2`,
+  `challenge_inputs --rank 2`), next to the planned first-report scores. Question: how much a single-reference text
+  metric depends on which reader wrote the reference, against the stability of the per-tooth scores. Reported as
+  descriptive; no planned number changes. Option "BLEU/METEOR against all reports" (--multi-reference) not run.
